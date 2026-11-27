@@ -1,3 +1,3 @@
-module github.com/chuongtran/payments
+module github.com/chuongtran01/payments
 
 go 1.27.4
