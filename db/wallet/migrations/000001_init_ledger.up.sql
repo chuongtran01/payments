@@ -30,13 +30,13 @@ CREATE TABLE transactions (
 
 -- One line of a transaction: an amount debited or credited to an account.
 CREATE TABLE entries (
-    id          uuid            PRIMARY KEY DEFAULT gen_random_uuid(),
-    transaction_id uuid         NOT NULL REFERENCES transactions (id),
-    account_id  uuid            NOT NULL,
-    direction   entry_direction NOT NULL,
-    amount      bigint          NOT NULL CHECK (amount > 0),
-    currency    text            NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
-    created_at  timestamptz     NOT NULL DEFAULT now(),
+    id             bigint          GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    transaction_id uuid            NOT NULL REFERENCES transactions (id),
+    account_id     uuid            NOT NULL,
+    direction      entry_direction NOT NULL,
+    amount         bigint          NOT NULL CHECK (amount > 0),
+    currency       text            NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
+    created_at     timestamptz     NOT NULL DEFAULT now(),
     -- an entry's currency must match its account's currency
     FOREIGN KEY (account_id, currency) REFERENCES accounts (id, currency)
 );

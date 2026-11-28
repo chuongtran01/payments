@@ -69,7 +69,7 @@ LIMIT $3
 
 type ListEntriesByAccountParams struct {
 	AccountID uuid.UUID `json:"account_id"`
-	BeforeID  uuid.UUID `json:"before_id"`
+	BeforeID  int64     `json:"before_id"`
 	PageSize  int32     `json:"page_size"`
 }
 

@@ -80,7 +80,7 @@ type AccountBalance struct {
 }
 
 type Entry struct {
-	ID            uuid.UUID      `json:"id"`
+	ID            int64          `json:"id"`
 	TransactionID uuid.UUID      `json:"transaction_id"`
 	AccountID     uuid.UUID      `json:"account_id"`
 	Direction     EntryDirection `json:"direction"`
