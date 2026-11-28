@@ -115,7 +115,7 @@ SELECT
     a.id AS account_id,
     a.name,
     a.currency,
-    coalesce(SUM(CASE WHEN e.direction = a.normal_balance THEN e.amount ELSE -e.amount END), 0) AS balance
+    coalesce(SUM(CASE WHEN e.direction = a.normal_balance THEN e.amount ELSE -e.amount END), 0)::bigint AS balance
 FROM accounts a
 LEFT JOIN entries e ON a.id = e.account_id
 GROUP BY a.id;
