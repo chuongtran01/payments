@@ -16,7 +16,7 @@ migrate-version:
 
 migrate-new:
 	@test -n $(name) || (echo "usage: make migrate-new name=<name>" && exit 1)
-	migrate create -ext sql -dir db/$(SERVICE)/migrations $(name)
+	migrate create -ext sql -dir db/$(SERVICE)/migrations -seq $(name)
 
 
 .PHONY: generate test
