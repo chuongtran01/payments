@@ -9,16 +9,44 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+
+	"github.com/chuongtran01/payments/internal/platform/postgres"
 )
 
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 
+	dsn := os.Getenv("WALLET_DATABASE_URL")
+	if dsn == "" {
+		// Local development default: the wallet database in Docker Compose
+		dsn = "postgres://payments:payments@localhost:5432/wallet?sslmode=disable"
+	}
+	pool, err := postgres.NewPool(context.Background(), dsn)
+	if err != nil {
+		logger.Error("wallet: failed to connect to database", "err", err)
+		os.Exit(1)
+	}
+	logger.Info("wallet: connected to database", "max_conns", pool.Config().MaxConns)
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		logger.Info("health check", "remote", r.RemoteAddr)
+		logger.Info("wallet: health check", "remote", r.RemoteAddr)
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"status":"ok"}` + "\n"))
+	})
+
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		logger.Info("wallet: readiness check", "remote", r.RemoteAddr)
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if err := pool.Ping(ctx); err != nil {
+			logger.Warn("wallet: database unavailable", "err", err)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			w.Write([]byte(`{"status":"unavailable"}` + "\n"))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"status":"ready"}` + "\n"))
 	})
 
 	srv := &http.Server{
@@ -31,22 +59,26 @@ func main() {
 	defer stop()
 
 	go func() {
-		logger.Info("wallet service listening", "addr", srv.Addr)
+		logger.Info("wallet: service listening", "addr", srv.Addr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("server error", "err", err)
+			logger.Error("wallet: server error", "err", err)
 			os.Exit(1)
 		}
 	}()
 
 	<-ctx.Done()
-	logger.Info("shutting down wallet service gracefully")
+	logger.Info("wallet: shutting down service gracefully")
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		logger.Error("shutdown failed", "err", err)
+		logger.Error("wallet: shutdown failed", "err", err)
 	}
 
-	logger.Info("wallet service stopped")
+	logger.Info("wallet: service stopped")
+
+	// Close the pool last: requests that were still finishing needed it
+	pool.Close()
+	logger.Info("wallet: database pool closed")
 }
