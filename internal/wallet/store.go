@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/chuongtran01/payments/internal/platform/apperr"
 	"github.com/chuongtran01/payments/internal/wallet/walletdb"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -29,7 +30,8 @@ const (
 )
 
 // ErrAccountNotFound is returned when a requested account does not exist.
-var ErrAccountNotFound = errors.New("account not found")
+// It wraps apperr.ErrorNotFound, so the HTTP layer answers with a 404
+var ErrAccountNotFound = fmt.Errorf("account %w", apperr.ErrNotFound)
 
 // Store is the wallet's data access layer, often called a repository. It wraps the sqlc queries, and owns database transactions.
 type Store struct {
