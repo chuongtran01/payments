@@ -23,24 +23,24 @@ func main() {
 	}
 	pool, err := postgres.NewPool(context.Background(), dsn)
 	if err != nil {
-		logger.Error("wallet: failed to connect to database", "err", err)
+		logger.Error("failed to connect to database", "err", err)
 		os.Exit(1)
 	}
-	logger.Info("wallet: connected to database", "max_conns", pool.Config().MaxConns)
+	logger.Info("connected to database", "max_conns", pool.Config().MaxConns)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		logger.Info("wallet: health check", "remote", r.RemoteAddr)
+		logger.Info("health check", "remote", r.RemoteAddr)
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"status":"ok"}` + "\n"))
 	})
 
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		logger.Info("wallet: readiness check", "remote", r.RemoteAddr)
+		logger.Info("readiness check", "remote", r.RemoteAddr)
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		if err := pool.Ping(ctx); err != nil {
-			logger.Warn("wallet: database unavailable", "err", err)
+			logger.Warn("database unavailable", "err", err)
 			w.WriteHeader(http.StatusServiceUnavailable)
 			w.Write([]byte(`{"status":"unavailable"}` + "\n"))
 			return
@@ -59,26 +59,26 @@ func main() {
 	defer stop()
 
 	go func() {
-		logger.Info("wallet: service listening", "addr", srv.Addr)
+		logger.Info("service listening", "addr", srv.Addr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("wallet: server error", "err", err)
+			logger.Error("server error", "err", err)
 			os.Exit(1)
 		}
 	}()
 
 	<-ctx.Done()
-	logger.Info("wallet: shutting down service gracefully")
+	logger.Info("shutting down service gracefully")
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		logger.Error("wallet: shutdown failed", "err", err)
+		logger.Error("shutdown failed", "err", err)
 	}
 
-	logger.Info("wallet: service stopped")
+	logger.Info("service stopped")
 
 	// Close the pool last: requests that were still finishing needed it
 	pool.Close()
-	logger.Info("wallet: database pool closed")
+	logger.Info("database pool closed")
 }

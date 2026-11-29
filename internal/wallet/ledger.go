@@ -33,19 +33,19 @@ type Transaction struct {
 func (s *Store) inTx(ctx context.Context, fn func(*walletdb.Queries) error) error {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return fmt.Errorf("wallet: begin tx: %w", err)
+		return fmt.Errorf("begin tx: %w", err)
 	}
 
 	// Rollback is a no-op once the transaction has commited, so deferring it cover every early return, including panics.
 	defer tx.Rollback(ctx)
 
 	if err := fn(walletdb.New(tx)); err != nil {
-		return fmt.Errorf("wallet: tx fn: %w", err)
+		return fmt.Errorf("tx fn: %w", err)
 	}
 
 	// Deferred contraints, like our balance check, run here, at commit
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("wallet: commit tx: %w", err)
+		return fmt.Errorf("commit tx: %w", err)
 	}
 	return nil
 }
@@ -58,7 +58,7 @@ func (s *Store) PostTransaction(ctx context.Context, newTx NewTransaction) (Tran
 	err := s.inTx(ctx, func(q *walletdb.Queries) error {
 		journal, err := q.CreateTransaction(ctx, newTx.Description)
 		if err != nil {
-			return fmt.Errorf("wallet: insert transaction: %w", err)
+			return fmt.Errorf("insert transaction: %w", err)
 		}
 		posted.Transaction = journal
 
@@ -71,14 +71,14 @@ func (s *Store) PostTransaction(ctx context.Context, newTx NewTransaction) (Tran
 				Currency:      p.Currency,
 			})
 			if err != nil {
-				return fmt.Errorf("wallet: insert entry: %w", err)
+				return fmt.Errorf("insert entry: %w", err)
 			}
 			posted.Entries = append(posted.Entries, entry)
 		}
 		return nil
 	})
 	if err != nil {
-		return Transaction{}, fmt.Errorf("wallet: post transaction: %w", err)
+		return Transaction{}, fmt.Errorf("post transaction: %w", err)
 	}
 	return posted, nil
 }

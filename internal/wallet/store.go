@@ -29,7 +29,7 @@ const (
 )
 
 // ErrAccountNotFound is returned when a requested account does not exist.
-var ErrAccountNotFound = errors.New("wallet: account not found")
+var ErrAccountNotFound = errors.New("account not found")
 
 // Store is the wallet's data access layer, often called a repository. It wraps the sqlc queries, and owns database transactions.
 type Store struct {
@@ -49,7 +49,7 @@ func NewStore(pool *pgxpool.Pool) *Store {
 func (s *Store) CreateAccount(ctx context.Context, params NewAccount) (Account, error) {
 	account, err := s.q.CreateAccount(ctx, params)
 	if err != nil {
-		return Account{}, fmt.Errorf("wallet: create account: %w", err)
+		return Account{}, fmt.Errorf("create account: %w", err)
 	}
 	return account, nil
 }
@@ -61,7 +61,7 @@ func (s *Store) Account(ctx context.Context, id uuid.UUID) (Account, error) {
 		return Account{}, ErrAccountNotFound
 	}
 	if err != nil {
-		return Account{}, fmt.Errorf("wallet: get account: %s: %w", id, err)
+		return Account{}, fmt.Errorf("get account: %s: %w", id, err)
 	}
 	return account, nil
 }
@@ -73,7 +73,7 @@ func (s *Store) Balance(ctx context.Context, accountID uuid.UUID) (AccountBalanc
 		return AccountBalance{}, ErrAccountNotFound
 	}
 	if err != nil {
-		return AccountBalance{}, fmt.Errorf("wallet: get account balance: %s: %w", accountID, err)
+		return AccountBalance{}, fmt.Errorf("get account balance: %s: %w", accountID, err)
 	}
 	return balance, nil
 }
@@ -90,7 +90,7 @@ func (s *Store) Entries(ctx context.Context, id uuid.UUID, before int64, limit i
 		PageSize:  limit,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("wallet: list entries: %s: %w", id, err)
+		return nil, fmt.Errorf("list entries: %s: %w", id, err)
 	}
 	return entries, nil
 }
