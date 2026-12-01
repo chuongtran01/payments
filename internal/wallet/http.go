@@ -73,6 +73,7 @@ func walletID(r *http.Request) (uuid.UUID, error) {
 	}
 	return id, nil
 }
+
 func (h *Handler) createWallet(w http.ResponseWriter, r *http.Request) error {
 	var req struct {
 		OwnerID  string `json:"owner_id"`
@@ -89,6 +90,7 @@ func (h *Handler) createWallet(w http.ResponseWriter, r *http.Request) error {
 	httpx.WriteJSON(w, r, http.StatusCreated, toWallet(acc))
 	return nil
 }
+
 func (h *Handler) getWallet(w http.ResponseWriter, r *http.Request) error {
 	id, err := walletID(r)
 	if err != nil {
@@ -101,6 +103,7 @@ func (h *Handler) getWallet(w http.ResponseWriter, r *http.Request) error {
 	httpx.WriteJSON(w, r, http.StatusOK, toWallet(acc))
 	return nil
 }
+
 func (h *Handler) getBalance(w http.ResponseWriter, r *http.Request) error {
 	id, err := walletID(r)
 	if err != nil {
@@ -116,6 +119,7 @@ func (h *Handler) getBalance(w http.ResponseWriter, r *http.Request) error {
 	})
 	return nil
 }
+
 func (h *Handler) deposit(w http.ResponseWriter, r *http.Request) error {
 	id, err := walletID(r)
 	if err != nil {
@@ -137,6 +141,7 @@ func (h *Handler) deposit(w http.ResponseWriter, r *http.Request) error {
 	})
 	return nil
 }
+
 func (h *Handler) listEntries(w http.ResponseWriter, r *http.Request) error {
 	id, err := walletID(r)
 	if err != nil {
