@@ -178,11 +178,10 @@ func (s *Service) Transfer(ctx context.Context, fromID, toID string, amount Mone
 		case from.Currency != to.Currency:
 			v.Add("to", "must be a "+from.Currency+" wallet, like from")
 		}
+	}
 
-		if err := v.Err(); err != nil {
-			return Transfer{}, err
-		}
-
+	if err := v.Err(); err != nil {
+		return Transfer{}, err
 	}
 
 	tx, err := s.store.Transfer(ctx, from.ID, to.ID, amount.Amount, amount.Currency)
