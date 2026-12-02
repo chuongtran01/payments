@@ -177,7 +177,10 @@ func (s *Service) Transfer(ctx context.Context, fromID, toID string, amount Mone
 			v.Add("to", "must be a different wallet")
 		case from.Currency != to.Currency:
 			v.Add("to", "must be a "+from.Currency+" wallet, like from")
+		case amount.Currency != from.Currency:
+			v.Add("currency", "must match the wallets' currency, "+from.Currency)
 		}
+
 	}
 
 	if err := v.Err(); err != nil {
