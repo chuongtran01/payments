@@ -6,6 +6,9 @@
 *.exe
 *.test
 
+# Private keys and other secrets
+/secrets/
+
 # Test coverage output
 *.out
 coverage.html
