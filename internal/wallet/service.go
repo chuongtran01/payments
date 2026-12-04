@@ -11,6 +11,7 @@ import (
 
 	"github.com/chuongtran01/payments/internal/platform/apperr"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 const SettlementAccount = "settlement"
@@ -30,6 +31,10 @@ type Service struct {
 
 func NewService(store *Store) *Service {
 	return &Service{store: store}
+}
+
+func (s *Service) WithTx(tx pgx.Tx) *Service {
+	return &Service{store: s.store.WithTx(tx)}
 }
 
 // currencyCode matches the shape of an ISO 4217 code, like USD or EUR.

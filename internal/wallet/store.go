@@ -46,6 +46,15 @@ var ErrAccountExists = fmt.Errorf("%w: account already exists", apperr.ErrConfli
 type Store struct {
 	pool *pgxpool.Pool
 	q    *walletdb.Queries
+	tx   pgx.Tx //set by WithTx
+}
+
+func (s *Store) WithTx(tx pgx.Tx) *Store {
+	return &Store{
+		pool: s.pool,
+		q:    s.q.WithTx(tx),
+		tx:   tx,
+	}
 }
 
 // NewStore returns a new Store that uses the given connection pool.

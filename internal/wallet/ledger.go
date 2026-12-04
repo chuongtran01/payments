@@ -34,6 +34,10 @@ type Transaction struct {
 // transaction. It commits when fn returns nil, and rolls back otherwise. If the
 // transaction collides with another one, all of it runs again, fn included.
 func (s *Store) inTx(ctx context.Context, fn func(q *walletdb.Queries) error) error {
+	if s.tx != nil {
+		return fn(s.q)
+	}
+
 	return postgres.Retry(ctx, func() error {
 		return s.tryTx(ctx, fn)
 	})

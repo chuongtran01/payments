@@ -12,6 +12,7 @@ import (
 // maxBodyBytes caps request bodies. Our requests are tiny, and the cap stops a
 // client from making us read a huge body into memory.
 const maxBodyBytes = 1 << 20 // 1 MiB
+
 // WriteJSON sends v as JSON with the given status. It encodes v before writing
 // anything, so an encoding bug becomes a clean 500 instead of half a response.
 func WriteJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
@@ -54,6 +55,12 @@ type requestError struct {
 func (e *requestError) Error() string { return e.msg }
 func badRequest(msg string) error {
 	return &requestError{http.StatusBadRequest, "bad_request", msg}
+}
+
+// NewError returns an error with the given HTTP status, code, and message.
+// It is for problems with the request itself, like a missing header.
+func NewError(status int, code, msg string) error {
+	return &requestError{status, code, msg}
 }
 
 // decodeError turns encoding/json's errors into messages a client can act on.

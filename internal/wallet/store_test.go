@@ -9,9 +9,10 @@ import (
 	"github.com/chuongtran01/payments/internal/wallet"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func newStore(t *testing.T) *wallet.Store {
+func newPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	dsn := os.Getenv("WALLET_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -22,7 +23,11 @@ func newStore(t *testing.T) *wallet.Store {
 		t.Fatalf("connect: %v", err)
 	}
 	t.Cleanup(pool.Close)
-	return wallet.NewStore(pool)
+	return pool
+}
+
+func newStore(t *testing.T) *wallet.Store {
+	return wallet.NewStore(newPool(t))
 }
 
 func newAccount(t *testing.T, s *wallet.Store, name string, side wallet.Direction) uuid.UUID {

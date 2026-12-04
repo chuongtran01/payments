@@ -13,8 +13,10 @@ import (
 
 	"github.com/chuongtran01/payments/internal/platform/config"
 	"github.com/chuongtran01/payments/internal/platform/httpx"
+	"github.com/chuongtran01/payments/internal/platform/idempotency"
 	"github.com/chuongtran01/payments/internal/platform/logging"
 	"github.com/chuongtran01/payments/internal/platform/postgres"
+	"github.com/chuongtran01/payments/internal/platform/redis"
 	"github.com/chuongtran01/payments/internal/wallet"
 )
 
@@ -46,6 +48,17 @@ func main() {
 	}
 	logger.Info("connected to postgres", "max_conns", pool.Config().MaxConns)
 
+	rdb, err := redis.NewClient(cfg.RedisURL)
+	if err != nil {
+		logger.Error("connect to redis", "err", err)
+		os.Exit(1)
+	}
+	if err := rdb.Ping(context.Background()).Err(); err != nil {
+		logger.Warn("redis unreachable, idempotency keys use postgres only", "err", err)
+	} else {
+		logger.Info("connected to redis")
+	}
+
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -65,7 +78,8 @@ func main() {
 
 	// The wallet API, and a JSON 404 for everything else
 	svc := wallet.NewService(wallet.NewStore(pool))
-	wallet.NewHandler(svc).Register(mux)
+	keys := idempotency.NewStore(pool, rdb)
+	wallet.NewHandler(svc, keys).Register(mux)
 
 	mux.HandleFunc("/", httpx.NotFound)
 
@@ -83,6 +97,8 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	go keys.Cleanup(ctx, time.Hour)
 
 	go func() {
 		logger.Info("wallet service listening", "addr", srv.Addr)
@@ -106,5 +122,6 @@ func main() {
 
 	// Close the pool last: requests that were still finishing needed it
 	pool.Close()
-	logger.Info("database pool closed")
+	rdb.Close()
+	logger.Info("database pool and redis client closed")
 }
