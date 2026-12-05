@@ -2,7 +2,7 @@
 INSERT INTO refresh_tokens (user_id, token_hash, family_id, parent_id, expires_at)
 VALUES ($1, $2, $3, $4, $5);
 
--- name: GetRefreshToeknForUpdate :one
+-- name: GetRefreshTokenForUpdate :one
 -- Locks the token's row: two refreshes with the same token take turns.
 -- Returns the token if it's unrotated and unrevoked
 SELECT * FROM refresh_tokens

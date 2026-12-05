@@ -36,7 +36,7 @@ func (q *Queries) CreateRefreshToken(ctx context.Context, arg CreateRefreshToken
 	return err
 }
 
-const getRefreshToeknForUpdate = `-- name: GetRefreshToeknForUpdate :one
+const getRefreshTokenForUpdate = `-- name: GetRefreshTokenForUpdate :one
 SELECT id, user_id, token_hash, family_id, parent_id, rotated_at, revoked_at, expires_at, created_at FROM refresh_tokens
 WHERE token_hash = $1
 FOR UPDATE
@@ -44,8 +44,8 @@ FOR UPDATE
 
 // Locks the token's row: two refreshes with the same token take turns.
 // Returns the token if it's unrotated and unrevoked
-func (q *Queries) GetRefreshToeknForUpdate(ctx context.Context, tokenHash []byte) (RefreshToken, error) {
-	row := q.db.QueryRow(ctx, getRefreshToeknForUpdate, tokenHash)
+func (q *Queries) GetRefreshTokenForUpdate(ctx context.Context, tokenHash []byte) (RefreshToken, error) {
+	row := q.db.QueryRow(ctx, getRefreshTokenForUpdate, tokenHash)
 	var i RefreshToken
 	err := row.Scan(
 		&i.ID,
