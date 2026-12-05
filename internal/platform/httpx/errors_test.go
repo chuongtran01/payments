@@ -49,6 +49,7 @@ func TestError(t *testing.T) {
 		{"validation", invalid.Err(), 422, "invalid_input", "invalid input: amount"},
 		{"internal", errors.New("dial tcp 10.0.0.7:5432: refused"), 500, "internal", "internal server error"},
 		{"rule", fmt.Errorf("wallet 42: %w", broke), 422, "insufficient_funds", "wallet 42: insufficient funds"},
+		{"unauthenticated", fmt.Errorf("%w: bad token", apperr.ErrUnauthenticated), 401, "unauthenticated", "unauthenticated: bad token"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

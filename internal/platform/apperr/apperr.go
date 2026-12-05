@@ -11,8 +11,9 @@ import (
 
 // Wrap these to add detail: fmt.Errorf("account %s: %w", id, apperr.ErrNotFound).
 var (
-	ErrNotFound = errors.New("not found")
-	ErrConflict = errors.New("conflict")
+	ErrNotFound        = errors.New("not found")
+	ErrConflict        = errors.New("conflict")
+	ErrUnauthenticated = errors.New("unauthenticated")
 )
 
 // ValidationError reports which fields of a request are invalid, and why.
