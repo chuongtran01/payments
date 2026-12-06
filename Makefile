@@ -45,7 +45,8 @@ VERSION ?= $(shell git describe --always --dirty)
 
 run-wallet:
 	@go build -ldflags "-X main.version=$(VERSION)" -o bin/wallet ./cmd/wallet
-	@WALLET_DATABASE_URL="$(DB_URL)" ./bin/wallet
+	@WALLET_DATABASE_URL="$(DB_URL)" \
+		WALLET_AUTH_PUBLIC_KEY_FILE=secrets/auth_ed25519.pub.pem ./bin/wallet 
 
 run-auth:
 	@go build -ldflags "-X main.version=$(VERSION)" -o bin/auth ./cmd/auth
