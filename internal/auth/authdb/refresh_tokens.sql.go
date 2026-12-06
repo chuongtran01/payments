@@ -36,6 +36,18 @@ func (q *Queries) CreateRefreshToken(ctx context.Context, arg CreateRefreshToken
 	return err
 }
 
+const getRefreshTokenFamily = `-- name: GetRefreshTokenFamily :one
+SELECT family_id FROM refresh_tokens WHERE token_hash = $1
+`
+
+// Finds the family of the token with this hash, without locking anything.
+func (q *Queries) GetRefreshTokenFamily(ctx context.Context, tokenHash []byte) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, getRefreshTokenFamily, tokenHash)
+	var family_id uuid.UUID
+	err := row.Scan(&family_id)
+	return family_id, err
+}
+
 const getRefreshTokenForUpdate = `-- name: GetRefreshTokenForUpdate :one
 SELECT id, user_id, token_hash, family_id, parent_id, rotated_at, revoked_at, expires_at, created_at FROM refresh_tokens
 WHERE token_hash = $1
@@ -43,7 +55,8 @@ FOR UPDATE
 `
 
 // Locks the token's row: two refreshes with the same token take turns.
-// Returns the token if it's unrotated and unrevoked
+// Returns it even if it was rotated or revoked: the caller needs the row to
+// detect reuse, and has to check rotated_at, revoked_at and expires_at itself.
 func (q *Queries) GetRefreshTokenForUpdate(ctx context.Context, tokenHash []byte) (RefreshToken, error) {
 	row := q.db.QueryRow(ctx, getRefreshTokenForUpdate, tokenHash)
 	var i RefreshToken
@@ -61,6 +74,18 @@ func (q *Queries) GetRefreshTokenForUpdate(ctx context.Context, tokenHash []byte
 	return i, err
 }
 
+const lockFamily = `-- name: LockFamily :exec
+SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text, 0))
+`
+
+// Waits for any other transaction holding this family's lock, then holds it
+// until this one ends. Refreshing and revoking a family both take it first, so
+// a revoke can't miss a token that a refresh is still creating.
+func (q *Queries) LockFamily(ctx context.Context, familyID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockFamily, familyID)
+	return err
+}
+
 const revokeFamily = `-- name: RevokeFamily :execrows
 UPDATE refresh_tokens
 SET revoked_at = now()
@@ -69,21 +94,6 @@ WHERE family_id = $1 AND revoked_at IS NULL
 
 func (q *Queries) RevokeFamily(ctx context.Context, familyID uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, revokeFamily, familyID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const revokeFamilyOf = `-- name: RevokeFamilyOf :execrows
-UPDATE refresh_tokens SET revoked_at = now()
-WHERE revoked_at IS NULL
-  AND family_id = (SELECT t.family_id FROM refresh_tokens t WHERE t.token_hash = $1)
-`
-
-// Revokes the family of the token with this hash: a logout.
-func (q *Queries) RevokeFamilyOf(ctx context.Context, tokenHash []byte) (int64, error) {
-	result, err := q.db.Exec(ctx, revokeFamilyOf, tokenHash)
 	if err != nil {
 		return 0, err
 	}

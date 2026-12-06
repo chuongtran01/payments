@@ -150,6 +150,20 @@ func (s *Service) Refresh(ctx context.Context, token string) (Tokens, error) {
 
 	q := s.q.WithTx(tx)
 
+	// Take the family's lock before reading the token. A revoke of the family
+	// takes it too, so a revoke can't run while a refresh is still making its
+	// new token, and miss it.
+	family, err := q.GetRefreshTokenFamily(ctx, hashToken(token))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Tokens{}, ErrInvalidRefreshToken
+	}
+	if err != nil {
+		return Tokens{}, fmt.Errorf("get refresh token family: %w", err)
+	}
+	if err := q.LockFamily(ctx, family); err != nil {
+		return Tokens{}, fmt.Errorf("lock family: %w", err)
+	}
+
 	old, err := q.GetRefreshTokenForUpdate(ctx, hashToken(token))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Tokens{}, ErrInvalidRefreshToken
@@ -187,8 +201,30 @@ func (s *Service) Refresh(ctx context.Context, token string) (Tokens, error) {
 }
 
 func (s *Service) Logout(ctx context.Context, token string) error {
-	if _, err := s.q.RevokeFamilyOf(ctx, hashToken(token)); err != nil {
-		return fmt.Errorf("revoke family of: %w", err)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	q := s.q.WithTx(tx)
+
+	family, err := q.GetRefreshTokenFamily(ctx, hashToken(token))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil // nothing to revoke, and no reason to tell the caller
+	}
+	if err != nil {
+		return fmt.Errorf("get refresh token family: %w", err)
+	}
+	// Wait for a refresh in progress, so its new token is revoked too.
+	if err := q.LockFamily(ctx, family); err != nil {
+		return fmt.Errorf("lock family: %w", err)
+	}
+	if _, err := q.RevokeFamily(ctx, family); err != nil {
+		return fmt.Errorf("revoke family: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit: %w", err)
 	}
 	return nil
 }
