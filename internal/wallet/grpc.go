@@ -44,6 +44,34 @@ func toMoney(m Money) *walletv1.Money {
 	}
 }
 
+func fromMoney(m *walletv1.Money) Money {
+	return Money{
+		Amount:   m.GetAmountMinor(),
+		Currency: m.GetCurrency(),
+	}
+}
+
+func walletPB(acc Account) *walletv1.Wallet {
+	w := &walletv1.Wallet{
+		Id:         acc.ID.String(),
+		Currency:   acc.Currency,
+		CreateTime: timestamppb.New(acc.CreatedAt),
+	}
+	if acc.OwnerID != nil {
+		w.OwnerId = acc.OwnerID.String()
+	}
+	return w
+}
+
+func (s *GRPCServer) CreateWallet(ctx context.Context, req *walletv1.CreateWalletRequest) (*walletv1.CreateWalletResponse, error) {
+	wallet, err := s.svc.CreateWallet(ctx, caller(ctx).String(), req.GetCurrency())
+	if err != nil {
+		return nil, err
+	}
+
+	return &walletv1.CreateWalletResponse{Wallet: walletPB(wallet)}, nil
+}
+
 func (s *GRPCServer) GetWallet(ctx context.Context, req *walletv1.GetWalletRequest) (*walletv1.GetWalletResponse, error) {
 	wid, err := parseID("wallet_id", req.GetWalletId())
 	if err != nil {
@@ -53,15 +81,7 @@ func (s *GRPCServer) GetWallet(ctx context.Context, req *walletv1.GetWalletReque
 	if err != nil {
 		return nil, err
 	}
-	wallet := &walletv1.Wallet{
-		Id:         account.ID.String(),
-		Currency:   account.Currency,
-		CreateTime: timestamppb.New(account.CreatedAt),
-	}
-	if account.OwnerID != nil {
-		wallet.OwnerId = account.OwnerID.String()
-	}
-	return &walletv1.GetWalletResponse{Wallet: wallet}, nil
+	return &walletv1.GetWalletResponse{Wallet: walletPB(account)}, nil
 }
 
 func (s *GRPCServer) GetBalance(ctx context.Context, req *walletv1.GetBalanceRequest) (*walletv1.GetBalanceResponse, error) {
@@ -83,53 +103,90 @@ func (s *GRPCServer) GetBalance(ctx context.Context, req *walletv1.GetBalanceReq
 }
 
 func (s *GRPCServer) Transfer(ctx context.Context, req *walletv1.TransferRequest) (*walletv1.TransferResponse, error) {
-	key, err := transferKey(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-
-	amount := Money{
-		Amount:   req.GetAmount().GetAmountMinor(),
-		Currency: req.GetAmount().GetCurrency(),
-	}
-
-	stored, err := s.keys.Run(ctx, key, func(tx pgx.Tx) (idempotency.Response, error) {
-		tr, err := s.svc.As(caller(ctx)).WithTx(tx).Transfer(ctx, req.GetFromWalletId(), req.GetToWalletId(), amount)
+	amount := fromMoney(req.GetAmount())
+	resp := &walletv1.TransferResponse{}
+	err := s.once(ctx, req.GetIdempotencyKey(), req, resp, func(svc *Service) (proto.Message, error) {
+		tr, err := svc.Transfer(ctx, req.GetFromWalletId(), req.GetToWalletId(), amount)
 		if err != nil {
-			return idempotency.Response{}, err
+			return nil, err
 		}
-
-		body, err := proto.Marshal(&walletv1.TransferResponse{
+		return &walletv1.TransferResponse{
 			TransactionId: tr.TransactionID.String(),
 			FromWalletId:  tr.From.String(),
 			ToWalletId:    tr.To.String(),
 			Amount:        toMoney(tr.Amount),
 			CreateTime:    timestamppb.New(tr.CreatedAt),
-		})
-		return idempotency.Response{Status: int(codes.OK), Body: body}, err
+		}, nil
 	})
 
 	if err != nil {
 		return nil, err
 	}
 
+	return resp, nil
+}
+
+func (s *GRPCServer) Deposit(ctx context.Context, req *walletv1.DepositRequest) (*walletv1.DepositResponse, error) {
+	id, err := parseID("wallet_id", req.GetWalletId())
+	if err != nil {
+		return nil, err
+	}
+
+	amount := fromMoney(req.GetAmount())
+	resp := &walletv1.DepositResponse{}
+	err = s.once(ctx, req.GetIdempotencyKey(), req, resp, func(svc *Service) (proto.Message, error) {
+		tx, err := svc.Deposit(ctx, id, amount)
+		if err != nil {
+			return nil, err
+		}
+		return &walletv1.DepositResponse{
+			TransactionId: tx.ID.String(),
+			WalletId:      id.String(),
+			Amount:        toMoney(amount),
+			CreateTime:    timestamppb.New(tx.CreatedAt),
+		}, nil
+	})
+
+	if err != nil {
+		return nil, err
+	}
+
+	return resp, nil
+}
+
+func (s *GRPCServer) once(ctx context.Context, value string, req, out proto.Message, do func(svc *Service) (proto.Message, error)) error {
+	key, err := requestKey(ctx, value, req)
+	if err != nil {
+		return err
+	}
+
+	stored, err := s.keys.Run(ctx, key, func(tx pgx.Tx) (idempotency.Response, error) {
+		resp, err := do(s.svc.As(caller(ctx)).WithTx(tx))
+		if err != nil {
+			return idempotency.Response{}, err
+		}
+		body, err := proto.Marshal(resp)
+		return idempotency.Response{Status: int(codes.OK), Body: body}, nil
+	})
+	if err != nil {
+		return err
+	}
 	if stored.Replayed {
 		grpc.SetHeader(ctx, metadata.Pairs("idempotent-replayed", "true"))
 	}
 
-	resp := &walletv1.TransferResponse{}
-	if err = proto.Unmarshal(stored.Body, resp); err != nil {
-		return nil, fmt.Errorf("decode stored response: %w", err)
+	if err = proto.Unmarshal(stored.Body, out); err != nil {
+		return fmt.Errorf("decode stored response: %w", err)
 	}
-	return resp, nil
+	return nil
 }
 
-func transferKey(ctx context.Context, req *walletv1.TransferRequest) (idempotency.Key, error) {
+func requestKey(ctx context.Context, value string, req proto.Message) (idempotency.Key, error) {
 	user, ok := authn.UserID(ctx)
 	if !ok {
 		return idempotency.Key{}, authn.ErrMissingToken
 	}
-	if k := req.GetIdempotencyKey(); k == "" || len(k) > 255 {
+	if value == "" || len(value) > 255 {
 		var v apperr.ValidationError
 		v.Add("idempotency_key", "must be 1 to 255 characters")
 		return idempotency.Key{}, v.Err()
@@ -139,9 +196,10 @@ func transferKey(ctx context.Context, req *walletv1.TransferRequest) (idempotenc
 	if err != nil {
 		return idempotency.Key{}, err
 	}
-	fp, err := idempotency.Fingerprint("gRPC", walletv1.WalletService_Transfer_FullMethodName, body)
+	method, _ := grpc.Method(ctx)
+	fp, err := idempotency.Fingerprint("gRPC", method, body)
 	if err != nil {
 		return idempotency.Key{}, err
 	}
-	return idempotency.Key{Scope: user.String(), Value: req.GetIdempotencyKey(), Fingerprint: fp}, nil
+	return idempotency.Key{Scope: user.String(), Value: value, Fingerprint: fp}, nil
 }
