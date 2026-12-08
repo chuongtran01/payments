@@ -27,6 +27,7 @@ type Money struct {
 
 type Service struct {
 	store *Store
+	user  *uuid.UUID
 }
 
 func NewService(store *Store) *Service {
@@ -34,7 +35,11 @@ func NewService(store *Store) *Service {
 }
 
 func (s *Service) WithTx(tx pgx.Tx) *Service {
-	return &Service{store: s.store.WithTx(tx)}
+	return &Service{store: s.store.WithTx(tx), user: s.user}
+}
+
+func (s *Service) As(user uuid.UUID) *Service {
+	return &Service{store: s.store, user: &user}
 }
 
 // currencyCode matches the shape of an ISO 4217 code, like USD or EUR.
@@ -77,7 +82,7 @@ func (s *Service) CreateWallet(ctx context.Context, ownerID, currency string) (A
 
 func (s *Service) Wallet(ctx context.Context, id uuid.UUID) (Account, error) {
 	acc, err := s.store.Account(ctx, id)
-	if errors.Is(err, ErrAccountNotFound) {
+	if errors.Is(err, ErrAccountNotFound) || (err == nil && !s.sees(acc)) {
 		return Account{}, ErrWalletNotFound
 	}
 	if err != nil {
@@ -88,6 +93,13 @@ func (s *Service) Wallet(ctx context.Context, id uuid.UUID) (Account, error) {
 		return Account{}, ErrWalletNotFound
 	}
 	return acc, nil
+}
+
+func (s *Service) sees(acc Account) bool {
+	if acc.Kind != KindWallet {
+		return false
+	}
+	return s.user == nil || (acc.OwnerID != nil && *acc.OwnerID == *s.user)
 }
 
 func (s *Service) Balance(ctx context.Context, id uuid.UUID) (AccountBalance, error) {
@@ -171,7 +183,7 @@ func (s *Service) Transfer(ctx context.Context, fromID, toID string, amount Mone
 		return Transfer{}, err
 	}
 
-	to, err := s.walletField(ctx, &v, "to", toID)
+	to, err := (&Service{store: s.store, user: nil}).walletField(ctx, &v, "to", toID)
 	if err != nil {
 		return Transfer{}, err
 	}
