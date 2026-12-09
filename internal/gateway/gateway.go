@@ -1,0 +1,93 @@
+package gateway
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"time"
+
+	"github.com/chuongtran01/payments/internal/platform/authn"
+	"github.com/chuongtran01/payments/internal/platform/httpx"
+	"github.com/chuongtran01/payments/internal/wallet/walletclient"
+	"github.com/redis/go-redis/v9"
+)
+
+type Config struct {
+	AuthURL   *url.URL
+	Wallet    *walletclient.Client
+	Verifier  *authn.Verifier
+	Redis     *redis.Client // rate limiter's bucket
+	IPLimit   int           // requests per minute from one IP address, to public routes
+	UserLimit int           // requests per minute from one user
+	Origins   []string      // browser apps that may call us
+	Logger    *slog.Logger
+}
+
+const (
+	authTimeout   = 5 * time.Second // Auth needs to hash password
+	walletTimeout = 3 * time.Second
+)
+
+func New(cfg Config) http.Handler {
+	byIP := NewLimiter(cfg.Redis, cfg.IPLimit, time.Minute).Middleware(clientIP)
+	byUser := NewLimiter(cfg.Redis, cfg.UserLimit, time.Minute).Middleware(userID)
+
+	// Public routes are limited per IP. Private ones need a token first
+	public := func(d time.Duration, h http.Handler) http.Handler {
+		return httpx.Chain(h, byIP, timeout(d))
+	}
+	private := func(d time.Duration, h http.Handler) http.Handler {
+		return httpx.Chain(h, cfg.Verifier.Require, byUser, timeout(d))
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		httpx.WriteJSON(w, r, http.StatusOK, map[string]string{"status": "ok"})
+	})
+
+	auth := newProxy(cfg.AuthURL)
+	mux.Handle("POST /v1/auth/register", public(authTimeout, auth))
+	mux.Handle("POST /v1/auth/login", public(authTimeout, auth))
+	mux.Handle("POST /v1/auth/refresh", public(authTimeout, auth))
+	mux.Handle("/v1/auth/", private(authTimeout, auth))
+
+	wallet := &walletAPI{client: cfg.Wallet}
+	mux.Handle("POST /v1/wallets", private(walletTimeout, rpc(wallet.create)))
+	mux.Handle("GET /v1/wallets/{id}", private(walletTimeout, rpc(wallet.get)))
+	mux.Handle("GET /v1/wallets/{id}/balance", private(walletTimeout, rpc(wallet.balance)))
+	mux.Handle("POST /v1/wallets/{id}/deposits", private(walletTimeout, rpc(wallet.deposit)))
+	mux.Handle("POST /v1/transfers", private(walletTimeout, rpc(wallet.transfer)))
+	mux.HandleFunc("/", httpx.NotFound)
+
+	return httpx.Chain(
+		mux,
+		httpx.RequestID,
+		httpx.AccessLog(cfg.Logger),
+		httpx.Recover(cfg.Logger),
+		cors(cfg.Origins),
+		limitBody(64<<10),
+	)
+}
+
+// timeout gives each request a deadline, which its context carries upstream
+func timeout(d time.Duration) httpx.Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx, cancel := context.WithTimeout(r.Context(), d)
+			defer cancel()
+			r = r.WithContext(ctx)
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// limitBody caps request bodies at n bytes. It prevents slowloris attacks.
+func limitBody(n int64) httpx.Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.Body = http.MaxBytesReader(w, r.Body, n)
+			next.ServeHTTP(w, r)
+		})
+	}
+}
