@@ -20,9 +20,12 @@ import (
 	"github.com/chuongtran01/payments/internal/platform/httpx"
 	"github.com/chuongtran01/payments/internal/platform/idempotency"
 	"github.com/chuongtran01/payments/internal/platform/logging"
+	"github.com/chuongtran01/payments/internal/platform/natsx"
 	"github.com/chuongtran01/payments/internal/platform/postgres"
 	"github.com/chuongtran01/payments/internal/platform/redis"
 	"github.com/chuongtran01/payments/internal/wallet"
+	"github.com/chuongtran01/payments/internal/wallet/walletevents"
+	"github.com/nats-io/nats.go/jetstream"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/reflection"
@@ -66,6 +69,23 @@ func main() {
 	} else {
 		logger.Info("connected to redis")
 	}
+
+	nc, err := natsx.Connect(cfg.NATSURL, "wallet", logger)
+	if err != nil {
+		logger.Error("connect to nats", "err", err)
+		os.Exit(1)
+	}
+	logger.Info("connected to nats", "url", nc.ConnectedUrl())
+	js, err := jetstream.New(nc)
+	if err != nil {
+		logger.Error("jetstream", "err", err)
+		os.Exit(1)
+	}
+	if err := natsx.EnsureStream(context.Background(), js, walletevents.StreamConfig(cfg.NATSReplicas)); err != nil {
+		logger.Error("create stream", "err", err)
+		os.Exit(1)
+	}
+
 	pub, err := authn.ReadPublicKey(cfg.PublicKeyFile)
 	if err != nil {
 		logger.Error("read auth public key", "err", err)
@@ -169,8 +189,9 @@ func main() {
 	wg.Wait()
 	logger.Info("servers stopped")
 
-	// Close the pool last: requests that were still finishing needed it
+	// Close the connections last: requests that were still finishing needed it
+	nc.Close()
 	pool.Close()
 	rdb.Close()
-	logger.Info("database pool and redis client closed")
+	logger.Info("nats, database pool and redis client closed")
 }
