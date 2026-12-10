@@ -21,6 +21,7 @@ import (
 	"github.com/chuongtran01/payments/internal/platform/idempotency"
 	"github.com/chuongtran01/payments/internal/platform/logging"
 	"github.com/chuongtran01/payments/internal/platform/natsx"
+	"github.com/chuongtran01/payments/internal/platform/outbox"
 	"github.com/chuongtran01/payments/internal/platform/postgres"
 	"github.com/chuongtran01/payments/internal/platform/redis"
 	"github.com/chuongtran01/payments/internal/wallet"
@@ -149,6 +150,12 @@ func main() {
 
 	go keys.Cleanup(ctx, time.Hour)
 
+	// The outbox relay publishes our events. It has a context of its own, so
+	// it keeps publishing while the servers drain, and stops after them.
+	relayCtx, stopRelay := context.WithCancel(context.Background())
+	var relay sync.WaitGroup
+	relay.Go(func() { outbox.NewRelay(pool, js, logger).Run(relayCtx) })
+
 	go func() {
 		logger.Info("wallet service listening", "addr", srv.Addr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -188,6 +195,12 @@ func main() {
 	wg.Go(func() { grpcx.Shutdown(shutdownCtx, grpcSrv) })
 	wg.Wait()
 	logger.Info("servers stopped")
+
+	// Then the relay. A batch it was in the middle of rolls back, and goes
+	// out on the next start: at least once.
+	stopRelay()
+	relay.Wait()
+	logger.Info("outbox relay stopped")
 
 	// Close the connections last: requests that were still finishing needed it
 	nc.Close()
