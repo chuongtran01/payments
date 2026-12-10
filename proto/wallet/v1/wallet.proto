@@ -6,6 +6,20 @@ package wallet.v1;
 
 import "google/protobuf/timestamp.proto";
 
+// HoldService sets money aside for operations that take several steps, like a transfer saga
+// Its caller are our services, so requests name the user they act for
+// Every call is safe to repeat: the hold ID is the key
+service HoldService {
+  // Hold moves money out of a wallet into a hold
+  rpc Hold(HoldRequest) returns (HoldResponse);
+
+  // Capture pays a hold into another wallet
+  rpc Capture(CaptureRequest) returns (CaptureResponse);
+
+  // Releasee gives a hold back to its wallet
+  rpc Release(ReleaseRequest) returns (ReleaseResponse);
+}
+
 // WalletService is the wallet's API for our other services. Clients outside
 // the cluster use the REST API, through the gateway.
 service WalletService {
@@ -96,4 +110,39 @@ message DepositResponse {
   string wallet_id = 2;
   Money amount = 3;
   google.protobuf.Timestamp create_time = 4;
+}
+
+// Hold is the money set aside, until it's captured or released
+message Hold {
+  string id = 1;
+  string wallet_id = 2;
+  Money amount = 3;
+  string status = 4; // held, captured, released
+}
+
+message HoldRequest {
+  string hold_id = 1;
+  string owner_id = 2;
+  string wallet_id = 3;
+  Money amount = 4;
+}
+
+message HoldResponse {
+  Hold hold = 1;
+}
+
+message CaptureRequest {
+  string hold_id = 1;
+}
+
+message CaptureResponse {
+  Hold hold = 1;
+}
+
+message ReleaseRequest {
+  string hold_id = 1;
+}
+
+message ReleaseResponse {
+  Hold hold = 1;
 }
