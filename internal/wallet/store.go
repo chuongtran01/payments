@@ -9,6 +9,7 @@ import (
 
 	"github.com/chuongtran01/payments/internal/platform/apperr"
 	"github.com/chuongtran01/payments/internal/wallet/walletdb"
+	"github.com/chuongtran01/payments/internal/wallet/walletevents"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -66,15 +67,26 @@ func NewStore(pool *pgxpool.Pool) *Store {
 }
 
 // CreateAccount opens a new account. OwnerID is nil for system accounts.
-func (s *Store) CreateAccount(ctx context.Context, params NewAccount) (Account, error) {
-	account, err := s.q.CreateAccount(ctx, params)
+func (s *Store) CreateAccount(ctx context.Context, a NewAccount) (Account, error) {
+	var acc Account
+
+	err := s.inTx(ctx, func(q *walletdb.Queries) error {
+		var err error
+		acc, err = q.CreateAccount(ctx, a)
+		if err != nil || acc.Kind != KindWallet {
+			return err
+		}
+		return enqueue(ctx, q, walletevents.WalletCreated, acc.ID, eventWallet(acc))
+	})
+
 	if isUniqueViolation(err) {
 		return Account{}, ErrAccountExists
 	}
 	if err != nil {
 		return Account{}, fmt.Errorf("create account: %w", err)
 	}
-	return account, nil
+
+	return acc, nil
 }
 
 // Account returns the account with the given ID, or ErrAccountNotFound if it does not exist.

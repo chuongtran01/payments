@@ -7,13 +7,16 @@ import (
 
 	"github.com/chuongtran01/payments/internal/platform/apperr"
 	"github.com/chuongtran01/payments/internal/wallet/walletdb"
+	"github.com/chuongtran01/payments/internal/wallet/walletevents"
 	"github.com/google/uuid"
 )
 
 var ErrInsufficientFunds = apperr.NewRule("insufficient_funds", "insufficient funds")
 
-func (s *Store) Transfer(ctx context.Context, from, to uuid.UUID, amount int64, currency string) (Transaction, error) {
+func (s *Store) Transfer(ctx context.Context, src, dst Account, amount int64, currency string) (Transaction, error) {
+	from, to, currency := src.ID, dst.ID, src.Currency
 	var posted Transaction
+
 	err := s.inTx(ctx, func(q *walletdb.Queries) error {
 		// Lock both wallets in a fixed order, lowest ID first, whichever is the
 		// sender. If A→B locked A then B while B→A locked B then A, each would
@@ -44,8 +47,17 @@ func (s *Store) Transfer(ctx context.Context, from, to uuid.UUID, amount int64, 
 				{AccountID: to, Direction: Credit, Amount: amount, Currency: currency},
 			},
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		return enqueue(ctx, q, walletevents.TransferCompleted, from, walletevents.Transfer{
+			TransactionID: posted.ID,
+			From:          eventWallet(src),
+			To:            eventWallet(dst),
+			Amount:        amount,
+		})
 	})
+
 	if err != nil {
 		return Transaction{}, fmt.Errorf("transfer: %w", err)
 	}
