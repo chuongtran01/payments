@@ -879,6 +879,7 @@ func (x *HoldResponse) GetHold() *Hold {
 type CaptureRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	HoldId        string                 `protobuf:"bytes,1,opt,name=hold_id,json=holdId,proto3" json:"hold_id,omitempty"`
+	ToWalletId    string                 `protobuf:"bytes,2,opt,name=to_wallet_id,json=toWalletId,proto3" json:"to_wallet_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -916,6 +917,13 @@ func (*CaptureRequest) Descriptor() ([]byte, []int) {
 func (x *CaptureRequest) GetHoldId() string {
 	if x != nil {
 		return x.HoldId
+	}
+	return ""
+}
+
+func (x *CaptureRequest) GetToWalletId() string {
+	if x != nil {
+		return x.ToWalletId
 	}
 	return ""
 }
@@ -1114,9 +1122,11 @@ const file_wallet_v1_wallet_proto_rawDesc = "" +
 	"\twallet_id\x18\x03 \x01(\tR\bwalletId\x12(\n" +
 	"\x06amount\x18\x04 \x01(\v2\x10.wallet.v1.MoneyR\x06amount\"3\n" +
 	"\fHoldResponse\x12#\n" +
-	"\x04hold\x18\x01 \x01(\v2\x0f.wallet.v1.HoldR\x04hold\")\n" +
+	"\x04hold\x18\x01 \x01(\v2\x0f.wallet.v1.HoldR\x04hold\"K\n" +
 	"\x0eCaptureRequest\x12\x17\n" +
-	"\ahold_id\x18\x01 \x01(\tR\x06holdId\"6\n" +
+	"\ahold_id\x18\x01 \x01(\tR\x06holdId\x12 \n" +
+	"\fto_wallet_id\x18\x02 \x01(\tR\n" +
+	"toWalletId\"6\n" +
 	"\x0fCaptureResponse\x12#\n" +
 	"\x04hold\x18\x01 \x01(\v2\x0f.wallet.v1.HoldR\x04hold\")\n" +
 	"\x0eReleaseRequest\x12\x17\n" +
