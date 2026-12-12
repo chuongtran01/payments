@@ -14,19 +14,21 @@ import (
 )
 
 type Config struct {
-	AuthURL   *url.URL
-	Wallet    *walletclient.Client
-	Verifier  *authn.Verifier
-	Redis     *redis.Client // rate limiter's bucket
-	IPLimit   int           // requests per minute from one IP address, to public routes
-	UserLimit int           // requests per minute from one user
-	Origins   []string      // browser apps that may call us
-	Logger    *slog.Logger
+	AuthURL     *url.URL
+	TransferURL *url.URL
+	Wallet      *walletclient.Client
+	Verifier    *authn.Verifier
+	Redis       *redis.Client // rate limiter's bucket
+	IPLimit     int           // requests per minute from one IP address, to public routes
+	UserLimit   int           // requests per minute from one user
+	Origins     []string      // browser apps that may call us
+	Logger      *slog.Logger
 }
 
 const (
-	authTimeout   = 5 * time.Second // Auth needs to hash password
-	walletTimeout = 3 * time.Second
+	authTimeout     = 5 * time.Second // Auth needs to hash password
+	walletTimeout   = 3 * time.Second
+	transferTimeout = 3 * time.Second
 )
 
 func New(cfg Config) http.Handler {
@@ -57,7 +59,12 @@ func New(cfg Config) http.Handler {
 	mux.Handle("GET /v1/wallets/{id}", private(walletTimeout, rpc(wallet.get)))
 	mux.Handle("GET /v1/wallets/{id}/balance", private(walletTimeout, rpc(wallet.balance)))
 	mux.Handle("POST /v1/wallets/{id}/deposits", private(walletTimeout, rpc(wallet.deposit)))
-	mux.Handle("POST /v1/transfers", private(walletTimeout, rpc(wallet.transfer)))
+
+	// Transfers are sagas now: the transfer service runs them.
+	transfers := newProxy(cfg.TransferURL)
+	mux.Handle("POST /v1/transfers", private(transferTimeout, transfers))
+	mux.Handle("GET /v1/transfers/{id}", private(transferTimeout, transfers))
+
 	mux.HandleFunc("/", httpx.NotFound)
 
 	return httpx.Chain(

@@ -62,14 +62,15 @@ func main() {
 	srv := &http.Server{
 		Addr: cfg.HTTPAddr,
 		Handler: gateway.New(gateway.Config{
-			AuthURL:   cfg.AuthURL,
-			Wallet:    wallet,
-			Verifier:  authn.NewVerifier(pub),
-			Redis:     rdb,
-			IPLimit:   cfg.IPLimit,
-			UserLimit: cfg.UserLimit,
-			Origins:   cfg.Origins,
-			Logger:    logger,
+			AuthURL:     cfg.AuthURL,
+			TransferURL: cfg.TransferURL,
+			Wallet:      wallet,
+			Verifier:    authn.NewVerifier(pub),
+			Redis:       rdb,
+			IPLimit:     cfg.IPLimit,
+			UserLimit:   cfg.UserLimit,
+			Origins:     cfg.Origins,
+			Logger:      logger,
 		}),
 		// We face the internet: every phase of a request has a limit.
 		ReadHeaderTimeout: 5 * time.Second,  // slowloris: headers sent a byte at a time
@@ -84,8 +85,12 @@ func main() {
 	defer stop()
 
 	go func() {
-		logger.Info("gateway listening", "addr", srv.Addr,
-			"auth", cfg.AuthURL.String(), "wallet", cfg.WalletAddr)
+		logger.Info("gateway listening",
+			"addr", srv.Addr,
+			"auth", cfg.AuthURL.String(),
+			"wallet", cfg.WalletAddr,
+			"transfers", cfg.TransferURL.String(),
+		)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("server failed", "err", err)
 			os.Exit(1)
