@@ -45,6 +45,7 @@ POST {{baseUrl}}/v1/auth/login
 Content-Type: application/json
 
 {"email": "bob@example.com", "password": "{{password}}"}
+
 ###
 # @name bobsWallet
 POST {{baseUrl}}/v1/wallets
@@ -71,6 +72,20 @@ Content-Type: application/json
 ### Where is it?
 GET {{baseUrl}}{{transfer.response.headers.Location}}
 Authorization: Bearer {{token}}
+
+
+### Pay Bob a hundred dollars
+POST {{baseUrl}}/v1/transfers
+Authorization: Bearer {{token}}
+Idempotency-Key: {{$guid}}
+Content-Type: application/json
+
+{
+  "from": "{{walletId}}",
+  "to": "{{bobsWallet.response.body.id}}",
+  "amount": 10000,
+  "currency": "USD"
+}
 
 ### Balance
 GET {{baseUrl}}/v1/wallets/{{walletId}}/balance
