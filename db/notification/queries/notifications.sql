@@ -3,7 +3,7 @@ INSERT INTO notifications (event_id, user_id, recipient, subject)
 VALUES ($1, $2, $3, $4)
 ON CONFLICT (event_id) DO NOTHING;
 
--- name: InsertDeadLetter :execrows
+-- name: InsertDeadLetter :exec
 INSERT INTO dead_letters (stream, seq, subject, payload, error, deliveries)
 VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (stream, seq) DO NOTHING;

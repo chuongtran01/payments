@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 )
 
-const insertDeadLetter = `-- name: InsertDeadLetter :execrows
+const insertDeadLetter = `-- name: InsertDeadLetter :exec
 INSERT INTO dead_letters (stream, seq, subject, payload, error, deliveries)
 VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (stream, seq) DO NOTHING
@@ -26,8 +26,8 @@ type InsertDeadLetterParams struct {
 	Deliveries int32
 }
 
-func (q *Queries) InsertDeadLetter(ctx context.Context, arg InsertDeadLetterParams) (int64, error) {
-	result, err := q.db.Exec(ctx, insertDeadLetter,
+func (q *Queries) InsertDeadLetter(ctx context.Context, arg InsertDeadLetterParams) error {
+	_, err := q.db.Exec(ctx, insertDeadLetter,
 		arg.Stream,
 		arg.Seq,
 		arg.Subject,
@@ -35,10 +35,7 @@ func (q *Queries) InsertDeadLetter(ctx context.Context, arg InsertDeadLetterPara
 		arg.Error,
 		arg.Deliveries,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	return err
 }
 
 const insertNotification = `-- name: InsertNotification :execrows
