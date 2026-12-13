@@ -12,7 +12,7 @@ services:
       - pgdata:/var/lib/postgresql/data
       - ./deploy/postgres:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U payments"]
+      test: [ "CMD-SHELL", "pg_isready -U payments" ]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -23,7 +23,7 @@ services:
     ports:
       - "6379:6379"
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: [ "CMD", "redis-cli", "ping" ]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -31,15 +31,23 @@ services:
   nats:
     image: nats:2.11-alpine
     container_name: payments-nats
-    command: ["-js", "-m", "8222"]
+    command: [ "-js", "-m", "8222" ]
     ports:
       - "4222:4222"
       - "8222:8222"
     healthcheck:
-      test: ["CMD", "nats", "ping"]
+      test: [ "CMD", "nats", "ping" ]
       interval: 5s
       timeout: 3s
       retries: 10
+
+  # MailPIT mail server for testing email notifications
+  mailpit:
+    image: axllent/mailpit:v1.27
+    container_name: payments-mailpit
+    ports:
+      - "1025:1025"
+      - "8025:8025"
 
 volumes:
   pgdata:
