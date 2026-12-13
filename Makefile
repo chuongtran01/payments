@@ -44,7 +44,7 @@ PKGS ?= ./...
 test:
 	@go test -count=1 $(TESTFLAGS) $(PKGS)
 
-.PHONY: run-wallet run-auth run-transfer run-notification keys
+.PHONY: run-wallet run-auth run-transfer run-notification run-gateway dead-letters replay-dead-letters keys
 
 # Run the wallet service against the local database, stamped with a git version.
 VERSION ?= $(shell git describe --always --dirty)
@@ -52,7 +52,7 @@ VERSION ?= $(shell git describe --always --dirty)
 run-wallet:
 	@go build -ldflags "-X main.version=$(VERSION)" -o bin/wallet ./cmd/wallet
 	@WALLET_DATABASE_URL="$(DB_URL)" \
-		WALLET_AUTH_PUBLIC_KEY_FILE=secrets/auth_ed25519.pub.pem ./bin/wallet 
+		WALLET_AUTH_PUBLIC_KEY_FILE=secrets/auth_ed25519.pub.pem ./bin/wallet
 
 run-auth:
 	@go build -ldflags "-X main.version=$(VERSION)" -o bin/auth ./cmd/auth
@@ -63,7 +63,7 @@ run-transfer:
 	@go build -ldflags "-X main.version=$(VERSION)" -o bin/transfer ./cmd/transfer
 	@TRANSFER_DATABASE_URL="postgres://payments:payments@localhost:5432/transfer?sslmode=disable" \
 		TRANSFER_AUTH_PUBLIC_KEY_FILE=secrets/auth_ed25519.pub.pem ./bin/transfer
-		
+
 NOTIFICATION_DB_URL := postgres://payments:payments@localhost:5432/notification?sslmode=disable
 
 run-notification:
@@ -75,12 +75,13 @@ dead-letters:
 	@docker compose exec -T postgres psql -U payments -d notification -c \
 		"SELECT stream, seq, deliveries, left(error, 70) AS error FROM dead_letters \
 		WHERE replayed_at IS NULL"
+
 # Once whatever broke them is fixed, send them again.
 replay-dead-letters:
 	@go build -ldflags "-X main.version=$(VERSION)" -o bin/notification ./cmd/notification
 	@NOTIFICATION_DATABASE_URL="$(NOTIFICATION_DB_URL)" ./bin/notification -replay-dead-letters
 
-# The public API on port 8080, in front of the other two.
+# The public API on port 8080, in front of the other services.
 run-gateway:
 	@go build -ldflags "-X main.version=$(VERSION)" -o bin/gateway ./cmd/gateway
 	@GATEWAY_AUTH_PUBLIC_KEY_FILE=secrets/auth_ed25519.pub.pem ./bin/gateway
