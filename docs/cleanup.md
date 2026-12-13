@@ -56,3 +56,8 @@ Before deleting, port the useful cases to holds. There are no hold tests yet:
   system accounts so it can be re-run.
 - `HoldService` is unauthenticated and takes `owner_id` from the request.
 - Capture reads `Frozen` without locking the receiver.
+- `GET /internal/users/{id}` on the auth service (`internal/auth/http.go`) has
+  no auth check: anyone who can reach the auth service's port can look up any
+  user, email included. The gateway doesn't route `/internal/`, so it's closed
+  from outside, but nothing stops a caller inside the network. Also, a malformed
+  ID returns the raw parse error (likely a 500, not a 404).
