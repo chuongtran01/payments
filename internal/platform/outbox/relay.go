@@ -7,11 +7,18 @@ import (
 	"sync"
 	"time"
 
+	"github.com/chuongtran01/payments/internal/platform/telemetry"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 )
+
+var tracer = otel.Tracer("github.com/chuongtran01/payments/internal/platform/outbox")
 
 type Relay struct {
 	pool      *pgxpool.Pool
@@ -32,10 +39,11 @@ func NewRelay(pool *pgxpool.Pool, js jetstream.JetStream, logger *slog.Logger) *
 }
 
 type message struct {
-	Seq     int64
-	EventID uuid.UUID
-	Subject string
-	Payload []byte
+	Seq          int64
+	EventID      uuid.UUID
+	Subject      string
+	Payload      []byte
+	TraceContext propagation.MapCarrier
 }
 
 func (r *Relay) PublishBatch(ctx context.Context) (int, error) {
@@ -49,7 +57,7 @@ func (r *Relay) PublishBatch(ctx context.Context) (int, error) {
 	// another relay has locked, so several instances share the work, and
 	// never publish the same rows at the same time.
 	rows, _ := tx.Query(ctx, `
-		SELECT seq, event_id, subject, payload FROM outbox
+		SELECT seq, event_id, subject, payload, trace_context FROM outbox
 		WHERE published_at IS NULL
 		ORDER BY seq
 		LIMIT $1
@@ -64,10 +72,7 @@ func (r *Relay) PublishBatch(ctx context.Context) (int, error) {
 	var pubErr error
 
 	for _, m := range batch {
-		_, pubErr = r.js.Publish(ctx, m.Subject, m.Payload, jetstream.WithMsgID(m.EventID.String()))
-		if pubErr != nil {
-			// Stop here, so no event overtakes this one.
-			pubErr = fmt.Errorf("outbox: publish %s: %w", m.EventID, pubErr)
+		if pubErr = r.publish(ctx, m); pubErr != nil {
 			break
 		}
 		published = append(published, m.Seq)
@@ -85,6 +90,28 @@ func (r *Relay) PublishBatch(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("outbox: mark published: %w", err)
 	}
 	return len(published), pubErr
+}
+
+// publish sends m to JetStream, in a span that continues the trace m was
+// written in, and passes that trace on in the message's headers.
+func (r *Relay) publish(ctx context.Context, m message) error {
+	ctx, span := tracer.Start(
+		telemetry.Extract(ctx, m.TraceContext),
+		"publish "+m.Subject,
+		trace.WithSpanKind(trace.SpanKindProducer),
+	)
+	defer span.End()
+
+	msg := &nats.Msg{
+		Subject: m.Subject,
+		Data:    m.Payload,
+		Header:  nats.Header{},
+	}
+
+	if _, err := r.js.PublishMsg(ctx, msg, jetstream.WithMsgID(m.EventID.String())); err != nil {
+		return fmt.Errorf("outbox: publish %s: %w", m.EventID, err)
+	}
+	return nil
 }
 
 // Run publishes events until ctx is canceled. After a full batch, it goes

@@ -9,6 +9,9 @@ import (
 	"net/smtp"
 	"net/textproto"
 	"time"
+
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type Sender interface {
@@ -21,7 +24,18 @@ type SMTP struct {
 }
 
 func (s *SMTP) Send(ctx context.Context, m Message) error {
+	ctx, span := tracer.Start(
+		ctx,
+		"smtp send",
+		trace.WithSpanKind(trace.SpanKindClient),
+	)
+	defer span.End()
+
 	err := s.send(ctx, m)
+	if err != nil {
+		span.SetStatus(codes.Error, err.Error())
+	}
+
 	var reply *textproto.Error
 	if errors.As(err, &reply) && reply.Code >= 500 {
 		return Permanent(err)

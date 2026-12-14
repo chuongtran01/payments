@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/chuongtran01/payments/internal/platform/events"
+	"github.com/chuongtran01/payments/internal/platform/telemetry"
 	"github.com/chuongtran01/payments/internal/transfer/transferdb"
 	"github.com/chuongtran01/payments/internal/transfer/transferevents"
 	"github.com/google/uuid"
@@ -30,6 +31,8 @@ func NewStore(pool *pgxpool.Pool) *Store {
 // Create stores a pending transfer, once per idempotency key.
 // If the key was used before, it returns that transfer, and false.
 func (s *Store) Create(ctx context.Context, nt NewTransfer) (Transfer, bool, error) {
+	nt.TraceContext = telemetry.Carry(ctx)
+
 	row, err := s.q.CreateTransfer(ctx, nt)
 	if err == nil {
 		return fromRow(row), true, nil
@@ -185,8 +188,9 @@ func enqueue(ctx context.Context, q *transferdb.Queries, t Transfer) error {
 		return fmt.Errorf("encode event %s: %w", typ, err)
 	}
 	return q.InsertOutboxEvent(ctx, transferdb.InsertOutboxEventParams{
-		EventID: evt.ID,
-		Subject: transferevents.Subject(typ),
-		Payload: payload,
+		EventID:      evt.ID,
+		Subject:      transferevents.Subject(typ),
+		Payload:      payload,
+		TraceContext: telemetry.Carry(ctx),
 	})
 }

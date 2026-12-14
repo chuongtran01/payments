@@ -10,8 +10,23 @@ import (
 
 	"github.com/chuongtran01/payments/internal/notification/notificationdb"
 	"github.com/chuongtran01/payments/internal/platform/logging"
+	"github.com/chuongtran01/payments/internal/platform/natsx"
+	"github.com/chuongtran01/payments/internal/platform/telemetry"
 	"github.com/nats-io/nats.go/jetstream"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
+
+var tracer = otel.Tracer("github.com/chuongtran01/payments/internal/notification")
+
+// deadLetters should stay at zero. When it moves, someone should look.
+var deadLetters = promauto.NewCounter(prometheus.CounterOpts{
+	Name: "notification_dead_letters_total",
+	Help: "Messages we gave up on, and wrote to the dead letters table.",
+})
 
 // ackWait is how long the server waits for our answer before it delivers a message again. Handling one gets half of it.
 const ackWait = 30 * time.Second
@@ -47,7 +62,17 @@ func (n *Notifier) handle(msg jetstream.Msg) {
 
 	ctx = logging.With(ctx, slog.String("stream", meta.Stream), slog.Uint64("seq", meta.Sequence.Stream), slog.Uint64("delivery", meta.NumDelivered))
 
+	ctx, span := tracer.Start(
+		telemetry.Extract(ctx, natsx.HeaderCarrier{Header: msg.Headers()}),
+		"process "+msg.Subject(),
+		trace.WithSpanKind(trace.SpanKindConsumer),
+	)
+	defer span.End()
+
 	err = n.process(ctx, msg.Data())
+	if err != nil {
+		span.SetStatus(codes.Error, err.Error())
+	}
 
 	var permanent *PermanentError
 	switch {
@@ -79,6 +104,7 @@ func (n *Notifier) deadLetter(ctx context.Context, msg jetstream.Msg, cause erro
 		msg.Nak()
 		return
 	}
+	deadLetters.Inc()
 	msg.Term()
 }
 

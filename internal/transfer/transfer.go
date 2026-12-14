@@ -8,22 +8,24 @@ import (
 	"github.com/chuongtran01/payments/internal/platform/apperr"
 	"github.com/chuongtran01/payments/internal/transfer/transferdb"
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/propagation"
 )
 
 // Transfer is money moving between two wallets, and where it's at.
 type Transfer struct {
-	ID            uuid.UUID `json:"id"`
-	UserID        uuid.UUID `json:"-"`
-	From          uuid.UUID `json:"from"`
-	To            uuid.UUID `json:"to"`
-	Amount        int64     `json:"amount"`
-	Currency      string    `json:"currency"`
-	State         State     `json:"state"`
-	FailureReason string    `json:"failure_reason,omitempty"`
-	CreatedAt     time.Time `json:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
-	attempts      int32     // tries of the current step
-	version       int32     // the row's version, as we read it
+	ID            uuid.UUID              `json:"id"`
+	UserID        uuid.UUID              `json:"-"`
+	From          uuid.UUID              `json:"from"`
+	To            uuid.UUID              `json:"to"`
+	Amount        int64                  `json:"amount"`
+	Currency      string                 `json:"currency"`
+	State         State                  `json:"state"`
+	FailureReason string                 `json:"failure_reason,omitempty"`
+	CreatedAt     time.Time              `json:"created_at"`
+	UpdatedAt     time.Time              `json:"updated_at"`
+	attempts      int32                  // tries of the current step
+	version       int32                  // the row's version, as we read it
+	traceContext  propagation.MapCarrier // the trace of the request that created it
 }
 
 func fromRow(r transferdb.Transfer) Transfer {
@@ -40,6 +42,7 @@ func fromRow(r transferdb.Transfer) Transfer {
 		UpdatedAt:     r.UpdatedAt,
 		attempts:      r.Attempts,
 		version:       r.Version,
+		traceContext:  r.TraceContext,
 	}
 }
 

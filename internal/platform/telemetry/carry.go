@@ -20,8 +20,7 @@ func Inject(ctx context.Context, c propagation.TextMapCarrier) {
 	otel.GetTextMapPropagator().Inject(ctx, c)
 }
 
-// Extract returns ctx, with the trace context in c: the next span we start
-// is a child of the span that wrote it.
+// Extract returns ctx, with the trace context in c: the next span we start is a child of the span that wrote it.
 func Extract(ctx context.Context, c propagation.TextMapCarrier) context.Context {
 	return otel.GetTextMapPropagator().Extract(ctx, c)
 }
