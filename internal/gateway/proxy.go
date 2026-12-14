@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/chuongtran01/payments/internal/platform/httpx"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 func newProxy(target *url.URL) *httputil.ReverseProxy {
@@ -20,7 +21,8 @@ func newProxy(target *url.URL) *httputil.ReverseProxy {
 			pr.SetXForwarded()
 			pr.Out.Header.Set(httpx.RequestIDHeader, httpx.RequestIDFrom(pr.In.Context()))
 		},
-		Transport: &http.Transport{
+		// A span for each call upstream, and the trace context in its headers.
+		Transport: otelhttp.NewTransport(&http.Transport{
 			DialContext: (&net.Dialer{
 				Timeout:   2 * time.Second,
 				KeepAlive: 30 * time.Second,
@@ -30,7 +32,7 @@ func newProxy(target *url.URL) *httputil.ReverseProxy {
 			MaxIdleConnsPerHost:   100,
 			IdleConnTimeout:       90 * time.Second,
 			ResponseHeaderTimeout: 10 * time.Second,
-		},
+		}),
 		// Our RequestID middleware already set it, don't set it twice
 		ModifyResponse: func(r *http.Response) error {
 			r.Header.Del(httpx.RequestIDHeader)

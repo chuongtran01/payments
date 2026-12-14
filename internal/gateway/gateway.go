@@ -11,6 +11,7 @@ import (
 	"github.com/chuongtran01/payments/internal/platform/httpx"
 	"github.com/chuongtran01/payments/internal/wallet/walletclient"
 	"github.com/redis/go-redis/v9"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 type Config struct {
@@ -67,8 +68,10 @@ func New(cfg Config) http.Handler {
 
 	mux.HandleFunc("/", httpx.NotFound)
 
+	edge := otelhttp.WithPublicEndpointFn(func(r *http.Request) bool { return true })
 	return httpx.Chain(
-		mux,
+		httpx.Routes(mux),
+		httpx.Observe(edge),
 		httpx.RequestID,
 		httpx.AccessLog(cfg.Logger),
 		httpx.Recover(cfg.Logger),
