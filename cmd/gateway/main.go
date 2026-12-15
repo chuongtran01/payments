@@ -16,7 +16,9 @@ import (
 	"github.com/chuongtran01/payments/internal/platform/config"
 	"github.com/chuongtran01/payments/internal/platform/logging"
 	"github.com/chuongtran01/payments/internal/platform/redis"
+	"github.com/chuongtran01/payments/internal/platform/telemetry"
 	"github.com/chuongtran01/payments/internal/wallet/walletclient"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 // version is stamped at build time: go build -ldflags "-X main.version=v1.2.3".
@@ -38,6 +40,14 @@ func main() {
 	})
 	slog.SetDefault(logger)
 	logger.Info("starting", "env", cfg.Env, "log_level", cfg.LogLevel.String())
+
+	// Traces go to the collector in OTEL_EXPORTER_OTLP_ENDPOINT, if there is one.
+	stopTracing, err := telemetry.Setup(context.Background(),
+		telemetry.Options{Service: "gateway", Version: version, Env: cfg.Env})
+	if err != nil {
+		logger.Error("telemetry", "err", err)
+		os.Exit(1)
+	}
 
 	pub, err := authn.ReadPublicKey(cfg.PublicKeyFile)
 	if err != nil {
@@ -84,6 +94,17 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	// Our metrics, on a port of their own: the gateway's port faces the internet.
+	metrics := &http.Server{
+		Addr: cfg.MetricsAddr, Handler: promhttp.Handler(), ReadHeaderTimeout: 5 * time.Second,
+	}
+	go func() {
+		if err := metrics.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("metrics server failed", "err", err)
+			os.Exit(1)
+		}
+	}()
+
 	go func() {
 		logger.Info("gateway listening",
 			"addr", srv.Addr,
@@ -107,8 +128,14 @@ func main() {
 		logger.Error("shutdown failed", "err", err)
 	}
 
+	metrics.Shutdown(shutdownCtx)
 	logger.Info("server stopped")
+
 	wallet.Close()
 	rdb.Close()
 	logger.Info("wallet and redis clients closed")
+	// Last, the spans still waiting in the batch, from everything that stopped.
+	if err := stopTracing(shutdownCtx); err != nil {
+		logger.Error("flush traces", "err", err)
+	}
 }
