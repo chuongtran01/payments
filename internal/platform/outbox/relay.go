@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/chuongtran01/payments/internal/platform/natsx"
 	"github.com/chuongtran01/payments/internal/platform/telemetry"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -107,6 +108,7 @@ func (r *Relay) publish(ctx context.Context, m message) error {
 		Data:    m.Payload,
 		Header:  nats.Header{},
 	}
+	telemetry.Inject(ctx, natsx.HeaderCarrier{Header: msg.Header})
 
 	if _, err := r.js.PublishMsg(ctx, msg, jetstream.WithMsgID(m.EventID.String())); err != nil {
 		return fmt.Errorf("outbox: publish %s: %w", m.EventID, err)
