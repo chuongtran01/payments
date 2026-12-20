@@ -20,7 +20,11 @@ func newPool(t *testing.T) *pgxpool.Pool {
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
+
 	t.Cleanup(pool.Close)
+	// Whatever a test did, the books must balance when it's over
+	t.Cleanup(func() { checkBooks(t, pool) })
+
 	return pool
 }
 
