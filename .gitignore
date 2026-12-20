@@ -27,3 +27,6 @@ go.work.sum
 .vscode/
 *.swp
 .DS_Store
+
+# Coverage profiles, from make cover
+cover.out

@@ -19,7 +19,7 @@ migrate-new:
 	migrate create -ext sql -dir db/$(SERVICE)/migrations -seq $(name)
 
 
-.PHONY: generate test test-integration test-race
+.PHONY: generate test test-integration test-race cover
 
 # Regenerate the Go code for every service's SQL queries, and for our protobuf contracts, as long as they pass buf's lint rules.
 generate:
@@ -41,6 +41,12 @@ test-integration:
 # Every test, under race detector, CI runs this one
 test-race:
 	@go test -count=1 -race -p 4 $(TESTFLAGS) $(PKGS)
+
+# Coverage with HTML report
+TESTED = $(shell go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}' ./...)
+cover:
+	@go test -count=1 -coverprofile=coverage.out $(TESTFLAGS) $(TESTED)
+	@go tool cover -html=coverage.out | tail -1
 
 .PHONY: run-wallet run-auth run-transfer run-notification run-gateway dead-letters replay-dead-letters keys
 
