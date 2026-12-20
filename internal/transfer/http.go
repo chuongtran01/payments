@@ -1,6 +1,7 @@
 package transfer
 
 import (
+	"fmt"
 	"net/http"
 	"regexp"
 
@@ -27,6 +28,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 
 var currencyCode = regexp.MustCompile(`^[A-Z]{3}$`)
 
+const MaxAmount = 1_000_000_00 // 1 million in major currency units
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 	var req struct {
 		From     string `json:"from"`
@@ -56,9 +58,13 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 		v.Add("to", "must be a different wallet")
 	}
 
-	if req.Amount <= 0 {
+	switch {
+	case req.Amount <= 0:
 		v.Add("amount", "must be positive number of minor units, like 1050 for 10.50")
+	case req.Amount > MaxAmount:
+		v.Add("amount", fmt.Sprintf("must be at most %d", MaxAmount))
 	}
+
 	if !currencyCode.MatchString(req.Currency) {
 		v.Add("currency", "must be a three-letter ISO 4217 code, like USD")
 	}
