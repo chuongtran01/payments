@@ -1,7 +1,6 @@
 package gateway_test
 
 import (
-	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -16,11 +15,10 @@ import (
 // testRedis connects to the test Redis. Without its URL, the test skips.
 func testRedis(t *testing.T) *goredis.Client {
 	t.Helper()
-	url := os.Getenv("REDIS_TEST_URL")
-	if url == "" {
-		t.Skip("REDIS_TEST_URL not set")
+	if testing.Short() {
+		t.Skip("integration test")
 	}
-	rdb, err := redis.NewClient(url)
+	rdb, err := redis.NewClient(redisURL)
 	if err != nil {
 		t.Fatal(err)
 	}

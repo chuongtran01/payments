@@ -19,7 +19,7 @@ migrate-new:
 	migrate create -ext sql -dir db/$(SERVICE)/migrations -seq $(name)
 
 
-.PHONY: generate test
+.PHONY: generate test test-integration test-race
 
 # Regenerate the Go code for every service's SQL queries, and for our protobuf contracts, as long as they pass buf's lint rules.
 generate:
@@ -27,22 +27,20 @@ generate:
 	@buf lint
 	@buf generate
 
-# Integration tests use the local Docker Postgres. Without this URL they skip.
-WALLET_TEST_DATABASE_URL ?= postgres://payments:payments@localhost:5432/wallet?sslmode=disable
-AUTH_TEST_DATABASE_URL ?= postgres://payments:payments@localhost:5432/auth?sslmode=disable
-TRANSFER_TEST_DATABASE_URL ?= postgres://payments:payments@localhost:5432/transfer?sslmode=disable
-NOTIFICATION_TEST_DATABASE_URL ?= postgres://payments:payments@localhost:5432/notification?sslmode=disable
-# Redis database 1, so tests never touch the services' data in database 0.
-REDIS_TEST_URL ?= redis://localhost:6379/1
-# Tests create streams of their own, with random names, and delete them.
-NATS_TEST_URL ?= nats://localhost:4222
-export WALLET_TEST_DATABASE_URL AUTH_TEST_DATABASE_URL TRANSFER_TEST_DATABASE_URL NOTIFICATION_TEST_DATABASE_URL REDIS_TEST_URL NATS_TEST_URL
-
 # Run part of the suite with PKGS=./internal/wallet TESTFLAGS='-run Transfer'.
 PKGS ?= ./...
 
+# Unit tests, no Docker. Integration tests skip with -short
 test:
-	@go test -count=1 $(TESTFLAGS) $(PKGS)
+	@go test -short -count=1 $(TESTFLAGS) $(PKGS)
+
+# Every test, on throwaway containers
+test-integration:
+	@go test -count=1 -p 4 $(TESTFLAGS) $(PKGS)
+
+# Every test, under race detector, CI runs this one
+test-race:
+	@go test -count=1 -race -p 4 $(TESTFLAGS) $(PKGS)
 
 .PHONY: run-wallet run-auth run-transfer run-notification run-gateway dead-letters replay-dead-letters keys
 
