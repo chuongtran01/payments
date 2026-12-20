@@ -268,5 +268,9 @@ func decodeCursor(cursor string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return strconv.ParseInt(string(b), 10, 64)
+	id, err := strconv.ParseInt(string(b), 10, 64)
+	if err != nil || id <= 0 || encodeCursor(id) != cursor {
+		return 0, errors.New("invalid cursor")
+	}
+	return id, nil
 }
