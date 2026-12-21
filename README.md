@@ -77,7 +77,7 @@ make test-integration         # every test, each package on its own throwaway co
 make test-race                # every test, under the race detector
 make test-integration PKGS=./internal/wallet TESTFLAGS='-run Transfer'
 make cover                    # coverage report
-make load-test                # k6 load test of transfers, against the running services
+make loadtest                 # k6 load test of transfers, against the running services
 make generate                 # sqlc + buf lint + buf generate
 make migrate-new SERVICE=wallet name=add_x
 make dead-letters             # failed notifications

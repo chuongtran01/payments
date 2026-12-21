@@ -19,7 +19,7 @@ migrate-new:
 	migrate create -ext sql -dir db/$(SERVICE)/migrations -seq $(name)
 
 
-.PHONY: generate test test-integration test-race cover load-test
+.PHONY: generate test test-integration test-race cover loadtest
 
 # Regenerate the Go code for every service's SQL queries, and for our protobuf contracts, as long as they pass buf's lint rules.
 generate:
@@ -50,9 +50,10 @@ cover:
 
 # Load test of transfer through the gateway, with every service running
 # k6 runs from its official image: nothing to install
-load-test:
-	@docker run --rm -t -v ./loadtest:/loadtest -e BASE_URL=http://host.docker.internal:8080 \
-	grafana/k6:2.4.0 run /loadtest/transfer.js
+loadtest:
+	@docker run --rm -t --add-host=host.docker.internal:host-gateway -v ./loadtest:/loadtest \
+		-e BASE_URL=http://host.docker.internal:8080 \
+		grafana/k6:2.4.0 run /loadtest/transfer.js
 
 .PHONY: run-wallet run-auth run-transfer run-notification run-gateway dead-letters replay-dead-letters keys
 
