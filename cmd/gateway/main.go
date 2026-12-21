@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"github.com/chuongtran01/payments/internal/gateway"
 	"github.com/chuongtran01/payments/internal/platform/authn"
 	"github.com/chuongtran01/payments/internal/platform/config"
+	"github.com/chuongtran01/payments/internal/platform/health"
 	"github.com/chuongtran01/payments/internal/platform/logging"
 	"github.com/chuongtran01/payments/internal/platform/redis"
 	"github.com/chuongtran01/payments/internal/platform/telemetry"
@@ -25,11 +27,23 @@ import (
 var version = "dev"
 
 func main() {
+	healthcheck := flag.Bool("healthcheck", false, "exit 0 if the service is ready: for Docker")
+	flag.Parse()
+
 	cfg, err := loadConfig(config.New(os.LookupEnv))
 	if err != nil {
 		// There's no logger yet: its settings are part of the configuration.
 		fmt.Fprintln(os.Stderr, "gateway:", err)
 		os.Exit(2)
+	}
+
+	// Docker's health check: the binary checks itself, then exit
+	if *healthcheck {
+		if err := health.Probe(cfg.MetricsAddr); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
 	}
 
 	logger := logging.New(os.Stdout, logging.Options{
@@ -94,9 +108,14 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	probes := health.New(logger, nil)
+	ops := http.NewServeMux()
+	ops.Handle("GET /metrics", promhttp.Handler())
+	probes.Register(ops)
+
 	// Our metrics, on a port of their own: the gateway's port faces the internet.
 	metrics := &http.Server{
-		Addr: cfg.MetricsAddr, Handler: promhttp.Handler(), ReadHeaderTimeout: 5 * time.Second,
+		Addr: cfg.MetricsAddr, Handler: ops, ReadHeaderTimeout: 5 * time.Second,
 	}
 	go func() {
 		if err := metrics.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -120,6 +139,9 @@ func main() {
 
 	<-ctx.Done()
 	logger.Info("shutting down gracefully")
+
+	// Readiness fails first, so load balancers stop sending new requests
+	probes.Drain(cfg.DrainDelay)
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()

@@ -10,9 +10,10 @@ import (
 
 // Config is everything the transfer service reads from its environment.
 type Config struct {
-	Env             string // development or productio
+	Env             string // development or production
 	HTTPAddr        string
 	ShutdownTimeout time.Duration
+	DrainDelay      time.Duration
 	LogLevel        slog.Level
 	LogFormat       string
 	DatabaseURL     string
@@ -30,6 +31,7 @@ func loadConfig(env *config.Env) (Config, error) {
 		Env:             env.OneOf("APP_ENV", "development", "development", "production"),
 		HTTPAddr:        env.String("NOTIFICATION_HTTP_ADDR", ":8084"),
 		ShutdownTimeout: env.Duration("NOTIFICATION_SHUTDOWN_TIMEOUT", 10*time.Second),
+		DrainDelay:      env.Duration("NOTIFICATION_DRAIN_DELAY", 0),
 		LogLevel:        config.Parse(env, "LOG_LEVEL", slog.LevelInfo, logging.ParseLevel),
 		DatabaseURL:     env.Required("NOTIFICATION_DATABASE_URL"),
 		WalletAddr:      env.String("NOTIFICATION_WALLET_ADDR", "dns:///localhost:9081"),

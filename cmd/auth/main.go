@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -11,9 +12,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/chuongtran01/payments/db"
 	"github.com/chuongtran01/payments/internal/auth"
 	"github.com/chuongtran01/payments/internal/platform/authn"
 	"github.com/chuongtran01/payments/internal/platform/config"
+	"github.com/chuongtran01/payments/internal/platform/health"
 	"github.com/chuongtran01/payments/internal/platform/httpx"
 	"github.com/chuongtran01/payments/internal/platform/logging"
 	"github.com/chuongtran01/payments/internal/platform/postgres"
@@ -25,11 +28,24 @@ import (
 var version = "dev"
 
 func main() {
+	healthcheck := flag.Bool("healthcheck", false, "exit 0 if the service is ready: for Docker")
+	migrate := flag.Bool("migrate", false, "apply the database migrations, and exit")
+	flag.Parse()
+
 	cfg, err := loadConfig(config.New(os.LookupEnv))
 	if err != nil {
 		// There's no logger yet: its settings are part of the configuration.
 		fmt.Fprintln(os.Stderr, "auth:", err)
 		os.Exit(2)
+	}
+
+	// Docker's health check: the binary checks itself, then exit
+	if *healthcheck {
+		if err := health.Probe(cfg.HTTPAddr); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
 	}
 
 	logger := logging.New(os.Stdout, logging.Options{
@@ -41,6 +57,17 @@ func main() {
 	// Code that logs through the slog package functions gets our logger too.
 	slog.SetDefault(logger)
 	logger.Info("starting", "env", cfg.Env, "log_level", cfg.LogLevel.String())
+
+	// Apply migrations then exit. One-shot step before a new version starts, in Compose, and in Kubernetes
+	if *migrate {
+		version, err := postgres.Migrate(cfg.DatabaseURL, db.Migrations("auth"))
+		if err != nil {
+			logger.Error("migrate", "err", err)
+			os.Exit(1)
+		}
+		logger.Info("database migrated", "schema_version", version)
+		return
+	}
 
 	// Traces go to the collector in OTEL_EXPORTER_OTLP_ENDPOINT, if there is one.
 	stopTracing, err := telemetry.Setup(
@@ -67,22 +94,15 @@ func main() {
 	signer := auth.NewSigner(key, cfg.AccessTTL)
 	logger.Info("signing key loaded", "kid", authn.KeyID(signer.PublicKey()))
 
+	probes := health.New(
+		logger,
+		map[string]health.Check{
+			"postgres": pool.Ping,
+		},
+	)
+
 	mux := http.NewServeMux()
-
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		httpx.WriteJSON(w, r, http.StatusOK, map[string]string{"status": "ok"})
-	})
-
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		defer cancel()
-		if err := pool.Ping(ctx); err != nil {
-			logger.WarnContext(ctx, "not ready: database unreachable", "err", err)
-			httpx.WriteJSON(w, r, http.StatusServiceUnavailable, map[string]string{"status": "unavailable"})
-			return
-		}
-		httpx.WriteJSON(w, r, http.StatusOK, map[string]string{"status": "ready"})
-	})
+	probes.Register(mux)
 
 	// For Prometheus, which scrapes it every few seconds. The gateway never routes it.
 	mux.Handle("GET /metrics", promhttp.Handler())
@@ -119,6 +139,9 @@ func main() {
 
 	<-ctx.Done()
 	logger.Info("shutting down service gracefully")
+
+	// Readiness fails first, so load balancers stop sending new requests
+	probes.Drain(cfg.DrainDelay)
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()

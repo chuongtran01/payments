@@ -13,6 +13,7 @@ type Config struct {
 	Env             string // development or productio
 	HTTPAddr        string
 	ShutdownTimeout time.Duration
+	DrainDelay      time.Duration
 	LogLevel        slog.Level
 	LogFormat       string
 	DatabaseURL     string
@@ -30,6 +31,7 @@ func loadConfig(env *config.Env) (Config, error) {
 		Env:             env.OneOf("APP_ENV", "development", "development", "production"),
 		HTTPAddr:        env.String("TRANSFER_HTTP_ADDR", ":8083"),
 		ShutdownTimeout: env.Duration("TRANSFER_SHUTDOWN_TIMEOUT", 10*time.Second),
+		DrainDelay:      env.Duration("TRANSFER_DRAIN_DELAY", 0),
 		LogLevel:        config.Parse(env, "LOG_LEVEL", slog.LevelInfo, logging.ParseLevel),
 		DatabaseURL:     env.Required("TRANSFER_DATABASE_URL"),
 		WalletAddr:      env.String("TRANSFER_WALLET_ADDR", "dns:///localhost:9081"),
