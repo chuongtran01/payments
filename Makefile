@@ -19,7 +19,7 @@ migrate-new:
 	migrate create -ext sql -dir db/$(SERVICE)/migrations -seq $(name)
 
 
-.PHONY: generate test test-integration test-race cover
+.PHONY: generate test test-integration test-race cover load-test
 
 # Regenerate the Go code for every service's SQL queries, and for our protobuf contracts, as long as they pass buf's lint rules.
 generate:
@@ -47,6 +47,12 @@ TESTED = $(shell go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}
 cover:
 	@go test -count=1 -coverprofile=coverage.out $(TESTFLAGS) $(TESTED)
 	@go tool cover -html=coverage.out | tail -1
+
+# Load test of transfer through the gateway, with every service running
+# k6 runs from its official image: nothing to install
+load-test:
+	@docker run --rm -t -v ./loadtest:/loadtest -e BASE_URL=http://host.docker.internal:8080 \
+	grafana/k6:2.4.0 run /loadtest/transfer.js
 
 .PHONY: run-wallet run-auth run-transfer run-notification run-gateway dead-letters replay-dead-letters keys
 
