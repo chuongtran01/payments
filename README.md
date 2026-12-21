@@ -72,13 +72,19 @@ Amounts are integers in minor units (cents).
 ## Development
 
 ```sh
-make test                     # integration tests use the Docker Postgres, Redis and NATS
-make test PKGS=./internal/wallet TESTFLAGS='-run Transfer'
+make test                     # unit tests only, no Docker
+make test-integration         # every test, each package on its own throwaway containers (testcontainers)
+make test-race                # every test, under the race detector
+make test-integration PKGS=./internal/wallet TESTFLAGS='-run Transfer'
+make cover                    # coverage report
+make load-test                # k6 load test of transfers, against the running services
 make generate                 # sqlc + buf lint + buf generate
 make migrate-new SERVICE=wallet name=add_x
 make dead-letters             # failed notifications
 make replay-dead-letters
 ```
+
+Integration tests need only Docker running, not `docker compose`. The load test needs every service up, and the gateway's IP limit raised for its setup: `GATEWAY_IP_LIMIT=1000 make run-gateway`. Fuzz the cursor decoder with `go test -short -run '^$' -fuzz FuzzDecodeCursor -fuzztime 30s ./internal/wallet`.
 
 ## Layout
 
@@ -87,6 +93,7 @@ cmd/            one main package per service
 internal/       service code; internal/platform holds shared pieces (outbox, idempotency, telemetry, httpx, grpcx…)
 proto/, gen/    wallet gRPC contract and generated code
 db/<service>/   migrations and sqlc queries
+loadtest/       k6 scripts
 deploy/         Postgres init, Prometheus and Grafana config
 docs/           design notes
 ```
