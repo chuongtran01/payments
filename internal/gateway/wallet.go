@@ -35,13 +35,6 @@ type (
 		Amount        money     `json:"amount"`
 		CreatedAt     time.Time `json:"created_at"`
 	}
-	transferJSON struct {
-		TransactionID string    `json:"transaction_id"`
-		From          string    `json:"from"`
-		To            string    `json:"to"`
-		Amount        money     `json:"amount"`
-		CreatedAt     time.Time `json:"created_at"`
-	}
 )
 
 func (m money) pb() *walletv1.Money {

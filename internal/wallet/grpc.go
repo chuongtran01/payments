@@ -166,7 +166,7 @@ func (s *GRPCServer) once(ctx context.Context, value string, req, out proto.Mess
 			return idempotency.Response{}, err
 		}
 		body, err := proto.Marshal(resp)
-		return idempotency.Response{Status: int(codes.OK), Body: body}, nil
+		return idempotency.Response{Status: int(codes.OK), Body: body}, err
 	})
 	if err != nil {
 		return err
