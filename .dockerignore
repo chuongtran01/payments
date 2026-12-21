@@ -1,0 +1,12 @@
+# Docker only gets what a build needs
+*
+!go.mod
+!go.sum
+!cmd/
+!db/
+!gen/
+!internal/
+
+# Tests never go into the image, and editing one shouldn't rebuild it
+**/*_test.go
+**/testdata/
