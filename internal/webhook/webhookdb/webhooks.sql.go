@@ -115,7 +115,7 @@ func (q *Queries) DeleteEndpoint(ctx context.Context, arg DeleteEndpointParams) 
 	return result.RowsAffected(), nil
 }
 
-const fanout = `-- name: Fanout :execrows
+const fanOut = `-- name: FanOut :execrows
 INSERT INTO webhook_deliveries (endpoint_id, event_id, event_type, payload)
 SELECT id, $1::uuid, $2::text, $3::bytea
 FROM webhook_endpoints
@@ -123,7 +123,7 @@ WHERE user_id = $4 AND $2::text = ANY(event_types)
 ON CONFLICT(endpoint_id, event_id) DO NOTHING
 `
 
-type FanoutParams struct {
+type FanOutParams struct {
 	EventID   uuid.UUID
 	EventType string
 	Payload   []byte
@@ -131,8 +131,8 @@ type FanoutParams struct {
 }
 
 // A delivery for each of the users' endpoints that wants this event
-func (q *Queries) Fanout(ctx context.Context, arg FanoutParams) (int64, error) {
-	result, err := q.db.Exec(ctx, fanout,
+func (q *Queries) FanOut(ctx context.Context, arg FanOutParams) (int64, error) {
+	result, err := q.db.Exec(ctx, fanOut,
 		arg.EventID,
 		arg.EventType,
 		arg.Payload,

@@ -13,7 +13,7 @@ WHERE user_id = $1;
 DELETE FROM webhook_endpoints 
 WHERE id = $1 AND user_id = $2;
 
--- name: Fanout :execrows
+-- name: FanOut :execrows
 -- A delivery for each of the users' endpoints that wants this event
 INSERT INTO webhook_deliveries (endpoint_id, event_id, event_type, payload)
 SELECT id, @event_id::uuid, @event_type::text, @payload::bytea
