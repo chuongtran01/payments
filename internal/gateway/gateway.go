@@ -17,6 +17,7 @@ import (
 type Config struct {
 	AuthURL     *url.URL
 	TransferURL *url.URL
+	WebhookURL  *url.URL
 	Wallet      *walletclient.Client
 	Verifier    *authn.Verifier
 	Redis       *redis.Client // rate limiter's bucket
@@ -30,6 +31,7 @@ const (
 	authTimeout     = 5 * time.Second // Auth needs to hash password
 	walletTimeout   = 3 * time.Second
 	transferTimeout = 3 * time.Second
+	webhookTimeout  = 3 * time.Second
 )
 
 func New(cfg Config) http.Handler {
@@ -62,6 +64,9 @@ func New(cfg Config) http.Handler {
 	transfers := newProxy(cfg.TransferURL)
 	mux.Handle("POST /v1/transfers", private(transferTimeout, transfers))
 	mux.Handle("GET /v1/transfers/{id}", private(transferTimeout, transfers))
+
+	// Webhook endpoints abd their deliveries: the webhook service checks the rest
+	mux.Handle("/v1/webhooks/", private(webhookTimeout, newProxy(cfg.WebhookURL)))
 
 	mux.HandleFunc("/", httpx.NotFound)
 

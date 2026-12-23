@@ -88,6 +88,7 @@ func main() {
 		Handler: gateway.New(gateway.Config{
 			AuthURL:     cfg.AuthURL,
 			TransferURL: cfg.TransferURL,
+			WebhookURL:  cfg.WebhookURL,
 			Wallet:      wallet,
 			Verifier:    authn.NewVerifier(pub),
 			Redis:       rdb,

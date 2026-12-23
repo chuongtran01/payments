@@ -209,6 +209,7 @@ services:
       GATEWAY_AUTH_URL: http://auth:8082
       GATEWAY_TRANSFER_URL: http://transfer:8083
       GATEWAY_REDIS_URL: redis://redis:6379/0
+      GATEWAY_WEBHOOK_URL: http://webhook:8085
       GATEWAY_AUTH_PUBLIC_KEY_FILE: /run/secrets/auth_public_key
       GATEWAY_IP_LIMIT: ${GATEWAY_IP_LIMIT:-20}
     secrets: [ auth_public_key ]
@@ -219,11 +220,34 @@ services:
       transfer: { condition: service_healthy }
       redis: { condition: service_healthy }
 
+  webhook:
+    <<: *service
+    build: { context: ., args: { SERVICE: webhook, VERSION: "${VERSION:-dev}" } }
+    image: payments/webhook
+    environment: &webhook-env
+      <<: *env
+      WEBHOOK_DATABASE_URL: postgres://payments:payments@postgres:5432/webhook?sslmode=disable
+      WEBHOOK_NATS_URL: nats://nats:4222
+      WEBHOOK_AUTH_PUBLIC_KEY_FILE: /run/secrets/auth_public_key
+      WEBHOOK_RETRY_SCHEDULE: ${WEBHOOK_RETRY_SCHEDULE:-}
+    secrets: [ auth_public_key ]
+    ports: [ "8085:8085" ]
+    # For receviers on this machine, outside Docker: Linux needs this line
+    extra_hosts: [ "host.docker.internal:host-gateway" ]
+    depends_on:
+      webhook-migrate: { condition: service_completed_successfully }
+      transfer: { condition: service_healthy }
+
+  webhook-migrate:
+    <<: *migrate
+    image: payments/webhook
+    environment: *webhook-env
+
 volumes:
   pgdata:
 
-# Mounted as files under /run/secrets, never copied into an image. make keys
-# creates them.
+    # Mounted as files under /run/secrets, never copied into an image. make keys
+    # creates them.
 secrets:
   auth_private_key:
     file: secrets/auth_ed25519.pem

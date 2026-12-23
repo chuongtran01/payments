@@ -102,6 +102,14 @@ run-gateway:
 	@go build -ldflags "-X main.version=$(VERSION)" -o bin/gateway ./cmd/gateway
 	@GATEWAY_AUTH_PUBLIC_KEY_FILE=secrets/auth_ed25519.pub.pem ./bin/gateway $(ARGS)
 
+.PHONY: run-webhook
+
+# Webhooks, on port 8085: our users' servers hear about their transfers
+run-webhook:
+	@go build -ldflags "-X main.version=$(VERSION)" -o bin/webhook ./cmd/webhook
+	@WEBHOOK_DATABASE_URL="postgres://payments:payments@localhost:5432/webhook?sslmode=disable" \
+		WEBHOOK_AUTH_PUBLIC_KEY_FILE=secrets/auth_ed25519.pub.pem ./bin/webhook $(ARGS)
+
 keys:
 	@mkdir -p secrets
 	@test ! -e secrets/auth_ed25519.pem || (echo "secrets/auth_ed25519.pem exists, keeping it" && exit 1)
