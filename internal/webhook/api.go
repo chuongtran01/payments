@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/chuongtran01/payments/internal/platform/apperr"
 	"github.com/chuongtran01/payments/internal/platform/authn"
@@ -20,6 +21,34 @@ var EventTypes = []string{
 	transferevents.Completed,
 	transferevents.Failed,
 }
+
+// The API's JSON shapes. They're separate from the database models on
+// purpose: those follow the schema, these are a contract with our clients.
+type (
+	endpointResponse struct {
+		ID         uuid.UUID `json:"id"`
+		URL        string    `json:"url"`
+		EventTypes []string  `json:"event_types"`
+		CreatedAt  time.Time `json:"created_at"`
+	}
+	// Only when an endpoint is created: its secret is never shown again.
+	createdEndpointResponse struct {
+		endpointResponse
+		Secret string `json:"secret"`
+	}
+	deliveryResponse struct {
+		ID             uuid.UUID `json:"id"`
+		EventID        uuid.UUID `json:"event_id"`
+		EventType      string    `json:"event_type"`
+		State          string    `json:"state"`
+		Attempts       int32     `json:"attempts"`
+		LastStatus     int32     `json:"last_status"`
+		LastError      string    `json:"last_error"`
+		LastResponseMs int32     `json:"last_response_ms"`
+		NextAttemptAt  time.Time `json:"next_attempt_at"`
+		CreatedAt      time.Time `json:"created_at"`
+	}
+)
 
 var (
 	ErrEndpointNotFound = fmt.Errorf("webhook endpoint %w", apperr.ErrNotFound)
@@ -87,7 +116,15 @@ func (a *API) create(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	httpx.WriteJSON(w, r, http.StatusCreated, endpoint)
+	httpx.WriteJSON(w, r, http.StatusCreated, createdEndpointResponse{
+		endpointResponse: endpointResponse{
+			ID:         endpoint.ID,
+			URL:        endpoint.URL,
+			EventTypes: endpoint.EventTypes,
+			CreatedAt:  endpoint.CreatedAt,
+		},
+		Secret: endpoint.Secret,
+	})
 	return nil
 }
 
@@ -98,8 +135,17 @@ func (a *API) list(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
+	out := make([]endpointResponse, 0, len(endpoints))
+	for _, e := range endpoints {
+		out = append(out, endpointResponse{
+			ID:         e.ID,
+			URL:        e.URL,
+			EventTypes: e.EventTypes,
+			CreatedAt:  e.CreatedAt,
+		})
+	}
 	httpx.WriteJSON(w, r, http.StatusOK, map[string]any{
-		"endpoints": endpoints,
+		"endpoints": out,
 	})
 	return nil
 }

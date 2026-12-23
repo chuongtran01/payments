@@ -246,8 +246,8 @@ services:
 volumes:
   pgdata:
 
-    # Mounted as files under /run/secrets, never copied into an image. make keys
-    # creates them.
+# Mounted as files under /run/secrets, never copied into an image. make keys
+# creates them.
 secrets:
   auth_private_key:
     file: secrets/auth_ed25519.pem

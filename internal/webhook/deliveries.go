@@ -27,8 +27,23 @@ func (a *API) deliveries(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
+	out := make([]deliveryResponse, 0, len(log))
+	for _, d := range log {
+		out = append(out, deliveryResponse{
+			ID:             d.ID,
+			EventID:        d.EventID,
+			EventType:      d.EventType,
+			State:          d.State,
+			Attempts:       d.Attempts,
+			LastStatus:     d.LastStatus,
+			LastError:      d.LastError,
+			LastResponseMs: d.LastResponseMs,
+			NextAttemptAt:  d.NextAttemptAt,
+			CreatedAt:      d.CreatedAt,
+		})
+	}
 	httpx.WriteJSON(w, r, http.StatusOK, map[string]any{
-		"deliveries": log,
+		"deliveries": out,
 	})
 	return nil
 }
