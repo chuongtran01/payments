@@ -116,7 +116,7 @@ make replay-dead-letters
 
 CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on every pull request and push to main: `go vet`, staticcheck and buf lint (with breaking-change checks on pull requests), the unit and race tests, and the load test against the whole stack in Compose. Only then does it build each service's image, and push it to GHCR from main.
 
-Integration tests need only Docker running, not `docker compose`. The load test needs every service up, and the gateway's IP limit raised for its setup: `GATEWAY_IP_LIMIT=1000 make run-gateway`. Fuzz the cursor decoder with `go test -short -run '^$' -fuzz FuzzDecodeCursor -fuzztime 30s ./internal/wallet`.
+Integration tests need only Docker running, not `docker compose`. The load test needs every service up, and the gateway's IP limit raised for its setup: `GATEWAY_IP_LIMIT=1000 make run-gateway`. Fuzz the cursor decoder with `go test -short -run '^$' -fuzz FuzzDecodeCursor -fuzztime 30s ./internal/wallet`. More in [docs/testing.md](docs/testing.md).
 
 ## Layout
 
