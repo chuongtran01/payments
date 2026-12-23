@@ -1,19 +1,19 @@
 # payments
 
-A payments backend in Go, built as a set of small services: users sign up, open wallets, deposit money and pay each other. Money moves through a double-entry ledger, transfers run as sagas, and events go out through a transactional outbox to NATS JetStream.
+A payments backend in Go, built as a set of small services: users sign up, open wallets, deposit money and pay each other, and their own servers hear about it by webhook. Money moves through a double-entry ledger, transfers run as sagas, and events go out through a transactional outbox to NATS JetStream.
 
 ## Services
 
 | Service | Port | Role |
 |---|---|---|
-| `gateway` | 8080 (metrics 9080) | Public API: JWT auth, Redis rate limits, CORS; proxies to auth/transfer, calls wallet over gRPC |
+| `gateway` | 8080 (metrics 9080) | Public API: JWT auth, Redis rate limits, CORS; proxies to auth/transfer/webhook, calls wallet over gRPC |
 | `auth` | 8082 | Register, login, refresh/logout; signs Ed25519 JWTs |
 | `wallet` | 8081 HTTP, 9081 gRPC | Double-entry ledger, wallets, deposits, holds (`Hold`/`Capture`/`Release`) |
 | `transfer` | 8083 | Transfer saga: hold → capture, releasing the hold if capture fails |
 | `notification` | 8084 | Consumes events, emails users (Mailpit), keeps dead letters |
-| `eventlog` | – | Dev tool: prints wallet events from JetStream |
+| `webhook` | 8085 | Users' endpoints; turns transfer events into signed deliveries, retried on a schedule |
 
-Each service owns its own Postgres database (`wallet`, `auth`, `transfer`, `notification`).
+Each service owns its own Postgres database (`wallet`, `auth`, `transfer`, `notification`, `webhook`).
 
 ## Design highlights
 
@@ -21,6 +21,7 @@ Each service owns its own Postgres database (`wallet`, `auth`, `transfer`, `noti
 - **Sagas**: transfers follow a state machine (`pending → funds_held → completed`, or `failed` / `compensating → reversed`). See [docs/transfer-state-machine.md](docs/transfer-state-machine.md).
 - **Transactional outbox**: events are written in the same DB transaction as the change, then relayed to NATS.
 - **Idempotency**: `Idempotency-Key` header on deposits and transfers, backed by Postgres and Redis.
+- **Webhooks**: one delivery row per event per endpoint is both the work queue and the delivery log. Workers claim due rows with `FOR UPDATE SKIP LOCKED` and a one-minute lease, sign them the [Standard Webhooks](https://www.standardwebhooks.com/) way (HMAC-SHA256, `whsec_` secrets), and retry failures with backoff and jitter until they give up; users can replay. Endpoints can't point inside our network: the URL is checked when registered, and every connection's address after DNS. See [docs/webhooks.md](docs/webhooks.md).
 - **Observability**: OpenTelemetry traces across HTTP, gRPC, Postgres, the outbox and NATS (Jaeger); Prometheus metrics; a provisioned Grafana dashboard.
 
 ## Stack
@@ -29,23 +30,37 @@ Go · PostgreSQL · Redis · NATS JetStream · gRPC/protobuf (buf) · sqlc · go
 
 ## Getting started
 
-Requires Go, Docker, `migrate`, `openssl`; `sqlc` and `buf` only to regenerate code.
+Requires Go, Docker, `openssl`; `migrate` to run services outside Docker; `sqlc` and `buf` only to regenerate code.
+
+```sh
+make keys                     # Ed25519 key pair for JWTs, in secrets/
+```
+
+Then either run everything in Docker, each service from its image, after its migration:
+
+```sh
+docker compose --profile app up -d --build --wait
+```
+
+Or only the infrastructure in Docker, and the services from source:
 
 ```sh
 docker compose up -d          # Postgres, Redis, NATS, Mailpit, Jaeger, Prometheus, Grafana
-make keys                     # Ed25519 key pair for JWTs, in secrets/
 
-for s in wallet auth transfer notification; do make migrate-up SERVICE=$s; done
+for s in wallet auth transfer notification webhook; do make migrate-up SERVICE=$s; done
 
 # one terminal each
 make run-auth
 make run-wallet
 make run-transfer
 make run-notification
+make run-webhook
 make run-gateway
 ```
 
-Then send the requests in [api/gateway.http](api/gateway.http) in order (register, log in, open a wallet, deposit, pay someone), or run `scripts/traffic.sh` for steady load.
+Not both at once: they want the same ports. The Postgres init script creates the databases only with a new volume; on an older one, `docker exec payments-postgres psql -U payments -c 'CREATE DATABASE webhook'`.
+
+Then send the requests in [api/gateway.http](api/gateway.http) or [api/transfer.http](api/transfer.http) in order (register, log in, open a wallet, deposit, pay someone), or run `scripts/traffic.sh` for steady load.
 
 | UI | URL |
 |---|---|
@@ -65,9 +80,24 @@ GET  /v1/wallets/{id}/balance
 POST /v1/wallets/{id}/deposits
 POST /v1/transfers
 GET  /v1/transfers/{id}
+POST   /v1/webhooks/endpoints               # returns the signing secret, once
+GET    /v1/webhooks/endpoints
+DELETE /v1/webhooks/endpoints/{id}
+GET    /v1/webhooks/deliveries?endpoint={id}
+POST   /v1/webhooks/deliveries/{id}/replay
 ```
 
+Endpoints subscribe to `transfer.completed.v1` and `transfer.failed.v1`. Each delivery is a POST with `Webhook-Id` (the event's ID: the receiving server dedupes on it), `Webhook-Timestamp` and `Webhook-Signature: v1,<base64 HMAC-SHA256 of id.timestamp.body>`; any 2xx is a success.
+
 Amounts are integers in minor units (cents).
+
+## Trying webhooks
+
+1. Send *Log in* and *Register an endpoint* in [api/webhooks.http](api/webhooks.http), with the URL of a server you run. The response holds the endpoint's `secret`, to verify signatures with.
+2. Pay Bob from [api/transfer.http](api/transfer.http). *The delivery log* shows the delivery, `succeeded` once your server answers 2xx. Only transfers after the endpoint was registered are delivered.
+3. Stop your server and pay again: the delivery fails, and is retried. *Replay the latest delivery* sends it again at once, with the whole schedule ahead.
+
+The default schedule waits 5 s, 5 min, 30 min, 2 h, 5 h, 10 h and 10 h before giving up. For a faster one, set it when the service starts: `WEBHOOK_RETRY_SCHEDULE=5s,10s,20s,40s docker compose --profile app up -d webhook`. The last request in the file shows an endpoint the API refuses: one aimed at the cloud's metadata service.
 
 ## Development
 
@@ -84,6 +114,8 @@ make dead-letters             # failed notifications
 make replay-dead-letters
 ```
 
+CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on every pull request and push to main: `go vet`, staticcheck and buf lint (with breaking-change checks on pull requests), the unit and race tests, and the load test against the whole stack in Compose. Only then does it build each service's image, and push it to GHCR from main.
+
 Integration tests need only Docker running, not `docker compose`. The load test needs every service up, and the gateway's IP limit raised for its setup: `GATEWAY_IP_LIMIT=1000 make run-gateway`. Fuzz the cursor decoder with `go test -short -run '^$' -fuzz FuzzDecodeCursor -fuzztime 30s ./internal/wallet`.
 
 ## Layout
@@ -95,5 +127,7 @@ proto/, gen/    wallet gRPC contract and generated code
 db/<service>/   migrations and sqlc queries
 loadtest/       k6 scripts
 deploy/         Postgres init, Prometheus and Grafana config
+api/            .http requests to send from your editor
 docs/           design notes
+.github/        CI
 ```
