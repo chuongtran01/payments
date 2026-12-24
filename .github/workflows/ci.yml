@@ -1,10 +1,12 @@
 name: ci
 
-# Every PR and pushes to main branch should run this workflow
+# Every PR and pushes to main branch should run this workflow, unless only docs, api requests or scripts changed
 on:
   pull_request:
+    paths-ignore: [ "docs/**", "api/**", "scripts/**" ]
   push:
     branches: [ main ]
+    paths-ignore: [ "docs/**", "api/**", "scripts/**" ]
 
 # A new push to a PR cancels the run that's still going on.
 # On main, every commit gets a complete run, and its images
