@@ -29,3 +29,17 @@ stateDiagram-v2
 
 The money is held while a transfer waits for review, so the sender can't spend it twice.
 A rejection or a timeout uses the compensation we already have: release the hold.
+
+## Risk rules
+
+Risk looks at a transfer in `pending`. Any `deny` fails it; otherwise any `review` sends it to `in_review`; otherwise it's allowed.
+
+| Reason | When | Decision | The pattern |
+|---|---|---|---|
+| `receiver_frozen` | the receiving wallet is frozen | deny | compliance said no |
+| `velocity_count` | a sixth transfer in ten minutes | deny | a script, or a stolen account, draining it |
+| `velocity_amount` | over $2,000 in a day | review | a lot of money, in small pieces |
+| `velocity_unknown` | Redis didn't answer | review | we can't tell, so a person looks |
+| `large_amount` | $1,000 or more, at once | review | the loss would hurt |
+| `new_wallet` | over $250, to a wallet opened today | review | a money mule's fresh account |
+| `new_recipient` | over $250, to someone never paid before | review | a taken-over account paying its new owner |
