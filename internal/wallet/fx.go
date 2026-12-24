@@ -242,7 +242,7 @@ func ownWallet(ctx context.Context, q *walletdb.Queries, owner uuid.UUID, curren
 	})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		return Account{}, fmt.Errorf("no %s wallet: %w", currency, err)
+		return Account{}, fmt.Errorf("no %s wallet: %w", currency, ErrNoWallet)
 	case err != nil:
 		return Account{}, fmt.Errorf("get %s wallet: %w", currency, err)
 	case w.Frozen:

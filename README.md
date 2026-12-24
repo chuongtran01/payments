@@ -22,6 +22,7 @@ Each service owns its own Postgres database (`wallet`, `auth`, `transfer`, `noti
 - **Transactional outbox**: events are written in the same DB transaction as the change, then relayed to NATS.
 - **Idempotency**: `Idempotency-Key` header on deposits and transfers, backed by Postgres and Redis.
 - **Webhooks**: one delivery row per event per endpoint is both the work queue and the delivery log. Workers claim due rows with `FOR UPDATE SKIP LOCKED` and a one-minute lease, sign them the [Standard Webhooks](https://www.standardwebhooks.com/) way (HMAC-SHA256, `whsec_` secrets), and retry failures with backoff and jitter until they give up; users can replay. Endpoints can't point inside our network: the URL is checked when registered, and every connection's address after DNS. See [docs/webhooks.md](docs/webhooks.md).
+- **Currency conversion**: a quote prices it, exactly (rates in integer ten-billionths, `math/big`, one rounding, never in the user's favour), and is spent once. The conversion posts through the house's `fx` account in each currency, so each currency balances on its own. See [docs/fx.md](docs/fx.md).
 - **Observability**: OpenTelemetry traces across HTTP, gRPC, Postgres, the outbox and NATS (Jaeger); Prometheus metrics; a provisioned Grafana dashboard.
 
 ## Stack
@@ -80,6 +81,8 @@ GET  /v1/wallets/{id}/balance
 POST /v1/wallets/{id}/deposits
 POST /v1/transfers
 GET  /v1/transfers/{id}
+POST /v1/fx/quotes                          # sell_amount or buy_amount
+POST /v1/fx/conversions                     # {quote_id}, spends the quote once
 POST   /v1/webhooks/endpoints               # returns the signing secret, once
 GET    /v1/webhooks/endpoints
 DELETE /v1/webhooks/endpoints/{id}

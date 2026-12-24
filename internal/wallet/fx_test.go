@@ -13,8 +13,9 @@ import (
 )
 
 var rates = fx.Static{
-	"USD/EUR": 9_215_000_000,  // 9,215
-	"EUR/USD": 10_850_000_000, // 10,850
+	"USD/EUR": 9_215_000_000,     // 9,215
+	"EUR/USD": 10_850_000_000,    // 10,850
+	"USD/JPY": 1_513_700_000_000, // 151.37: there is no yen wallet
 }
 
 var sellHundred = wallet.QuoteRequest{
@@ -150,5 +151,17 @@ func TestTwoEntryConversionIsUnbalanced(t *testing.T) {
 	})
 	if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != "23514" {
 		t.Fatalf("got error %v, want a check_violation (23514) from Postgres", err)
+	}
+}
+
+func TestConvertNeedsBothWallets(t *testing.T) {
+	t.Parallel()
+	svc, owner, _, _ := converter(t, newStore(t), time.Minute)
+	quote, err := svc.Quote(t.Context(), owner, wallet.QuoteRequest{From: "USD", To: "JPY", SellAmount: 1000})
+	if err != nil {
+		t.Fatalf("quote: %v", err)
+	}
+	if _, err := svc.Convert(t.Context(), owner, quote.ID); !errors.Is(err, wallet.ErrNoWallet) {
+		t.Errorf("convert to yen with no yen wallet: %v, want ErrNoWallet", err)
 	}
 }
