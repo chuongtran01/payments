@@ -89,6 +89,7 @@ func main() {
 			AuthURL:     cfg.AuthURL,
 			TransferURL: cfg.TransferURL,
 			WebhookURL:  cfg.WebhookURL,
+			WalletAPI:   cfg.WalletAPI,
 			Wallet:      wallet,
 			Verifier:    authn.NewVerifier(pub),
 			Redis:       rdb,

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/chuongtran01/payments/internal/fx"
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go/jetstream"
 )
@@ -11,9 +12,10 @@ import (
 const Stream = "WALLET"
 
 const (
-	WalletCreated     = "wallet.wallet.created.v1"
-	DepositCompleted  = "wallet.deposit.completed.v1"
-	TransferCompleted = "wallet.transfer.completed.v1"
+	WalletCreated       = "wallet.wallet.created.v1"
+	DepositCompleted    = "wallet.deposit.completed.v1"
+	TransferCompleted   = "wallet.transfer.completed.v1"
+	ConversionCompleted = "wallet.conversion.completed.v1"
 )
 
 // Subject is the subject events of type t are published on, like
@@ -64,4 +66,17 @@ type Transfer struct {
 	From          Wallet    `json:"from"`
 	To            Wallet    `json:"to"`
 	Amount        int64     `json:"amount"`
+}
+
+// Conversion is the data of a conversion.completed event: money moved from one
+// wallet to another.
+type Conversion struct {
+	TransactionID uuid.UUID `json:"transaction_id"`
+	QuoteID       uuid.UUID `json:"quote_id"`
+	From          Wallet    `json:"from"`
+	To            Wallet    `json:"to"`
+	Sold          int64     `json:"sold"`
+	Bought        int64     `json:"bought"`
+	Fee           int64     `json:"fee"`
+	Rate          fx.Rate   `json:"rate"`
 }

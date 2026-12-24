@@ -18,18 +18,8 @@ func (s *Store) Transfer(ctx context.Context, src, dst Account, amount int64, cu
 	var posted Transaction
 
 	err := s.inTx(ctx, func(q *walletdb.Queries) error {
-		// Lock both wallets in a fixed order, lowest ID first, whichever is the
-		// sender. If A→B locked A then B while B→A locked B then A, each would
-		// hold one lock and wait for the other: a deadlock. With one order for
-		// everyone, the second transfer waits at the first lock holding nothing.
-		first, second := from, to
-		if bytes.Compare(from[:], to[:]) > 0 {
-			first, second = to, from
-		}
-		for _, id := range []uuid.UUID{first, second} {
-			if _, err := q.LockAccount(ctx, id); err != nil {
-				return fmt.Errorf("lock account %s: %w", id, err)
-			}
+		if err := lockInOrder(ctx, q, from, to); err != nil {
+			return err
 		}
 
 		b, err := q.GetAccountBalance(ctx, from)
@@ -62,4 +52,20 @@ func (s *Store) Transfer(ctx context.Context, src, dst Account, amount int64, cu
 		return Transaction{}, fmt.Errorf("transfer: %w", err)
 	}
 	return posted, nil
+}
+
+// Lock both wallets in a fixed order, lowest ID first, whichever is the
+// sender. If A→B locked A then B while B→A locked B then A, each would
+// hold one lock and wait for the other: a deadlock. With one order for
+// everyone, the second transfer waits at the first lock holding nothing.
+func lockInOrder(ctx context.Context, q *walletdb.Queries, a, b uuid.UUID) error {
+	if bytes.Compare(a[:], b[:]) > 0 {
+		a, b = b, a
+	}
+	for _, id := range []uuid.UUID{a, b} {
+		if _, err := q.LockAccount(ctx, id); err != nil {
+			return fmt.Errorf("lock account %s: %w", id, err)
+		}
+	}
+	return nil
 }

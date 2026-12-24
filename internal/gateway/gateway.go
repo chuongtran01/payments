@@ -18,6 +18,7 @@ type Config struct {
 	AuthURL     *url.URL
 	TransferURL *url.URL
 	WebhookURL  *url.URL
+	WalletAPI   *url.URL
 	Wallet      *walletclient.Client
 	Verifier    *authn.Verifier
 	Redis       *redis.Client // rate limiter's bucket
@@ -46,6 +47,7 @@ func New(cfg Config) http.Handler {
 		return httpx.Chain(h, cfg.Verifier.Require, byUser, timeout(d))
 	}
 
+	// Services only users call are proxied as REST; services other services call too speak gRPC.
 	mux := http.NewServeMux()
 
 	auth := newProxy(cfg.AuthURL)
@@ -59,6 +61,9 @@ func New(cfg Config) http.Handler {
 	mux.Handle("GET /v1/wallets/{id}", private(walletTimeout, rpc(wallet.get)))
 	mux.Handle("GET /v1/wallets/{id}/balance", private(walletTimeout, rpc(wallet.balance)))
 	mux.Handle("POST /v1/wallets/{id}/deposits", private(walletTimeout, rpc(wallet.deposit)))
+
+	// Quotes and Conversions: only users call them, so stay REST
+	mux.Handle("/v1/fx/", private(walletTimeout, newProxy(cfg.WalletAPI)))
 
 	// Transfers are sagas now: the transfer service runs them.
 	transfers := newProxy(cfg.TransferURL)

@@ -28,6 +28,7 @@ type Money struct {
 type Service struct {
 	store *Store
 	user  *uuid.UUID
+	fx    FX // set by WithFX
 }
 
 func NewService(store *Store) *Service {
@@ -35,11 +36,15 @@ func NewService(store *Store) *Service {
 }
 
 func (s *Service) WithTx(tx pgx.Tx) *Service {
-	return &Service{store: s.store.WithTx(tx), user: s.user}
+	c := *s
+	c.store = s.store.WithTx(tx)
+	return &c
 }
 
 func (s *Service) As(user uuid.UUID) *Service {
-	return &Service{store: s.store, user: &user}
+	c := *s
+	c.user = &user
+	return &c
 }
 
 // currencyCode matches the shape of an ISO 4217 code, like USD or EUR.

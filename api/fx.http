@@ -1,0 +1,99 @@
+# Currency conversion, through the gateway: Alice holds dollars, and buys
+# euros. Send the requests in order, on a fresh database.
+@baseUrl = http://localhost:8080
+@password = correct horse battery staple
+@token = {{login.response.body.access_token}}
+@dollars = {{usd.response.body.id}}
+@euros = {{eur.response.body.id}}
+
+### Register
+POST {{baseUrl}}/v1/auth/register
+Content-Type: application/json
+
+{"email": "alice@example.com", "password": "{{password}}"}
+
+### Log in
+# @name login
+POST {{baseUrl}}/v1/auth/login
+Content-Type: application/json
+
+{"email": "alice@example.com", "password": "{{password}}"}
+
+### Open a dollar wallet
+# @name usd
+POST {{baseUrl}}/v1/wallets
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"currency": "USD"}
+
+### Open a euro wallet, for the euros to land in
+# @name eur
+POST {{baseUrl}}/v1/wallets
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"currency": "EUR"}
+
+### Deposit five hundred dollars
+POST {{baseUrl}}/v1/wallets/{{dollars}}/deposits
+Authorization: Bearer {{token}}
+Idempotency-Key: {{$guid}}
+Content-Type: application/json
+
+{"amount": 50000, "currency": "USD"}
+
+### Quote: sell a hundred dollars for euros
+# @name quote
+POST {{baseUrl}}/v1/fx/quotes
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"from": "USD", "to": "EUR", "sell_amount": 10000}
+
+### Convert: spend the quote
+POST {{baseUrl}}/v1/fx/conversions
+Authorization: Bearer {{token}}
+Idempotency-Key: {{$guid}}
+Content-Type: application/json
+
+{"quote_id": "{{quote.response.body.id}}"}
+
+### The same quote again: refused, it's been used
+POST {{baseUrl}}/v1/fx/conversions
+Authorization: Bearer {{token}}
+Idempotency-Key: {{$guid}}
+Content-Type: application/json
+
+{"quote_id": "{{quote.response.body.id}}"}
+
+### Dollar balance: $500 less $100 and the 50 cent fee, 39950
+GET {{baseUrl}}/v1/wallets/{{dollars}}/balance
+Authorization: Bearer {{token}}
+
+### Euro balance: the 9215 the quote promised
+GET {{baseUrl}}/v1/wallets/{{euros}}/balance
+Authorization: Bearer {{token}}
+
+### Quote: sell ten dollars for yen
+POST {{baseUrl}}/v1/fx/quotes
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"from": "USD", "to": "JPY", "sell_amount": 1000}
+
+### Quote: buy fifty euros with dollars
+# @name buyEuros
+POST {{baseUrl}}/v1/fx/quotes
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"from": "USD", "to": "EUR", "buy_amount": 5000}
+
+### Convert: spend the fifty-euro quote
+POST {{baseUrl}}/v1/fx/conversions
+Authorization: Bearer {{token}}
+Idempotency-Key: {{$guid}}
+Content-Type: application/json
+
+{"quote_id": "{{buyEuros.response.body.id}}"}
