@@ -1,7 +1,16 @@
+# Webhooks through the gateway: Alice registers an endpoint, pays Bob, and her
+# endpoint hears about it. Run the receiver on :8090 first.
 @baseUrl = http://localhost:8080
 @password = correct horse battery staple
 @token = {{login.response.body.access_token}}
+@walletId = {{wallet.response.body.id}}
 @endpointId = {{endpoint.response.body.id}}
+
+### Register
+POST {{baseUrl}}/v1/auth/register
+Content-Type: application/json
+
+{"email": "alice@example.com", "password": "{{password}}"}
 
 ### Log in
 # @name login
@@ -18,7 +27,57 @@ Content-Type: application/json
 
 {
   "url": "http://host.docker.internal:8090/webhooks",
-  "event_types": ["transfer.completed.v1", "transfer.failed.v1"]
+  "event_types": ["transfer.completed.v1", "transfer.failed.v1", "transfer.review_required.v1"]
+}
+
+### Open a wallet
+# @name wallet
+POST {{baseUrl}}/v1/wallets
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"currency": "USD"}
+
+### Deposit fifty dollars
+POST {{baseUrl}}/v1/wallets/{{walletId}}/deposits
+Authorization: Bearer {{token}}
+Idempotency-Key: {{$guid}}
+Content-Type: application/json
+
+{"amount": 5000, "currency": "USD"}
+
+### Bob, so Alice has someone to pay
+POST {{baseUrl}}/v1/auth/register
+Content-Type: application/json
+
+{"email": "bob@example.com", "password": "{{password}}"}
+
+###
+# @name bob
+POST {{baseUrl}}/v1/auth/login
+Content-Type: application/json
+
+{"email": "bob@example.com", "password": "{{password}}"}
+
+###
+# @name bobsWallet
+POST {{baseUrl}}/v1/wallets
+Authorization: Bearer {{bob.response.body.access_token}}
+Content-Type: application/json
+
+{"currency": "USD"}
+
+### Pay Bob fifteen dollars: transfer.completed.v1 goes to the endpoint
+POST {{baseUrl}}/v1/transfers
+Authorization: Bearer {{token}}
+Idempotency-Key: {{$guid}}
+Content-Type: application/json
+
+{
+  "from": "{{walletId}}",
+  "to": "{{bobsWallet.response.body.id}}",
+  "amount": 1500,
+  "currency": "USD"
 }
 
 ### The delivery log
