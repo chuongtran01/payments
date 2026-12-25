@@ -41,7 +41,7 @@ docker compose --profile app up -d --build --wait
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every pull request and every push to main, unless only `docs/`, `api/` or `scripts/` changed.
+`.github/workflows/ci.yml` runs on every pull request and every push to main, unless only `docs/`, `README.md`, `api/` or `scripts/` changed.
 
 ```mermaid
 flowchart LR

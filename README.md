@@ -9,7 +9,7 @@ A payments backend in Go, built as a set of small services: users sign up, open 
 | `gateway` | 8080 (metrics 9080) | Public API: JWT auth, Redis rate limits, CORS; proxies to auth/transfer/webhook, calls wallet over gRPC |
 | `auth` | 8082 | Register, login, refresh/logout; signs Ed25519 JWTs |
 | `wallet` | 8081 HTTP, 9081 gRPC | Double-entry ledger, wallets, deposits, holds (`Hold`/`Capture`/`Release`) |
-| `transfer` | 8083 | Transfer saga: hold → capture, releasing the hold if capture fails |
+| `transfer` | 8083 | Transfer saga: risk check → hold → capture, releasing the hold if capture fails; velocity in Redis |
 | `notification` | 8084 | Consumes events, emails users (Mailpit), keeps dead letters |
 | `webhook` | 8085 | Users' endpoints; turns transfer events into signed deliveries, retried on a schedule |
 
@@ -18,7 +18,8 @@ Each service owns its own Postgres database (`wallet`, `auth`, `transfer`, `noti
 ## Design highlights
 
 - **Double-entry ledger**: every movement is balanced debits and credits; system accounts are the other side of deposits.
-- **Sagas**: transfers follow a state machine (`pending → funds_held → completed`, or `failed` / `compensating → reversed`). See [docs/transfer-state-machine.md](docs/transfer-state-machine.md).
+- **Sagas**: transfers follow a state machine (`pending → funds_held → completed`, or `in_review` while a person decides, or `failed` / `compensating → reversed`). See [docs/transfer-state-machine.md](docs/transfer-state-machine.md).
+- **Risk check**: before the hold, rules score each transfer allow, review or deny (any deny wins). Velocity, how many transfers and how much a user sent lately, comes from one Lua script in Redis, so concurrent transfers count atomically. A reviewed transfer waits in `in_review` with its money held, until a person approves or rejects it, or 24 h pass and it's rejected. Every decision is logged in `risk_decisions`. Rules in [docs/transfer-state-machine.md](docs/transfer-state-machine.md#risk-rules).
 - **Transactional outbox**: events are written in the same DB transaction as the change, then relayed to NATS.
 - **Idempotency**: `Idempotency-Key` header on deposits and transfers, backed by Postgres and Redis.
 - **Webhooks**: one delivery row per event per endpoint is both the work queue and the delivery log. Workers claim due rows with `FOR UPDATE SKIP LOCKED` and a one-minute lease, sign them the [Standard Webhooks](https://www.standardwebhooks.com/) way (HMAC-SHA256, `whsec_` secrets), and retry failures with backoff and jitter until they give up; users can replay. Endpoints can't point inside our network: the URL is checked when registered, and every connection's address after DNS. See [docs/webhooks.md](docs/webhooks.md).
@@ -83,6 +84,7 @@ POST /v1/transfers
 GET  /v1/transfers/{id}
 POST /v1/fx/quotes                          # sell_amount or buy_amount
 POST /v1/fx/conversions                     # {quote_id}, spends the quote once
+POST /internal/transfers/{id}/approve | reject   # reviewers, on the transfer service (8083), not the gateway
 POST   /v1/webhooks/endpoints               # returns the signing secret, once
 GET    /v1/webhooks/endpoints
 DELETE /v1/webhooks/endpoints/{id}
@@ -90,7 +92,7 @@ GET    /v1/webhooks/deliveries?endpoint={id}
 POST   /v1/webhooks/deliveries/{id}/replay
 ```
 
-Endpoints subscribe to `transfer.completed.v1` and `transfer.failed.v1`. Each delivery is a POST with `Webhook-Id` (the event's ID: the receiving server dedupes on it), `Webhook-Timestamp` and `Webhook-Signature: v1,<base64 HMAC-SHA256 of id.timestamp.body>`; any 2xx is a success.
+Endpoints subscribe to `transfer.completed.v1`, `transfer.failed.v1` and `transfer.review_required.v1`. Each delivery is a POST with `Webhook-Id` (the event's ID: the receiving server dedupes on it), `Webhook-Timestamp` and `Webhook-Signature: v1,<base64 HMAC-SHA256 of id.timestamp.body>`; any 2xx is a success.
 
 Amounts are integers in minor units (cents).
 
@@ -101,6 +103,10 @@ Amounts are integers in minor units (cents).
 3. Stop your server and pay again: the delivery fails, and is retried. *Replay the latest delivery* sends it again at once, with the whole schedule ahead.
 
 The default schedule waits 5 s, 5 min, 30 min, 2 h, 5 h, 10 h and 10 h before giving up. For a faster one, set it when the service starts: `WEBHOOK_RETRY_SCHEDULE=5s,10s,20s,40s docker compose --profile app up -d webhook`. The last request in the file shows an endpoint the API refuses: one aimed at the cloud's metadata service.
+
+## Trying the risk check
+
+[api/risk.http](api/risk.http) runs on its own: Alice pays Bob a small amount (allowed), Bob sends a burst of dollars until velocity denies him (`risk_declined`), and Alice sends two large transfers that go to review, one approved and one rejected, with her balance showing the held money. Limits are set by `TRANSFER_RISK_*` variables (see `cmd/transfer/config.go`).
 
 ## Development
 
