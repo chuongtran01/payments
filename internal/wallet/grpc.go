@@ -56,6 +56,7 @@ func walletPB(acc Account) *walletv1.Wallet {
 		Id:         acc.ID.String(),
 		Currency:   acc.Currency,
 		CreateTime: timestamppb.New(acc.CreatedAt),
+		Frozen:     acc.Frozen,
 	}
 	if acc.OwnerID != nil {
 		w.OwnerId = acc.OwnerID.String()
@@ -282,4 +283,16 @@ func holdPB(h Hold) *walletv1.Hold {
 		}),
 		Status: string(h.Status),
 	}
+}
+
+func (s *HoldServer) DescribeWallet(ctx context.Context, req *walletv1.DescribeWalletRequest) (*walletv1.DescribeWalletResponse, error) {
+	id, err := parseID("wallet_id", req.GetWalletId())
+	if err != nil {
+		return nil, err
+	}
+	account, err := s.svc.Wallet(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return &walletv1.DescribeWalletResponse{Wallet: walletPB(account)}, nil
 }

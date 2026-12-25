@@ -16,8 +16,11 @@ service HoldService {
   // Capture pays a hold into another wallet
   rpc Capture(CaptureRequest) returns (CaptureResponse);
 
-  // Releasee gives a hold back to its wallet
+  // Release gives a hold back to its wallet
   rpc Release(ReleaseRequest) returns (ReleaseResponse);
+
+  // Returns wallet status: what a transfeer check before it holds money
+  rpc DescribeWallet(DescribeWalletRequest) returns (DescribeWalletResponse);
 }
 
 // WalletService is the wallet's API for our other services. Clients outside
@@ -55,6 +58,7 @@ message Wallet {
   string owner_id = 2;
   string currency = 3;
   google.protobuf.Timestamp create_time = 4;
+  bool frozen = 5;
 }
 
 message GetWalletRequest {
@@ -146,4 +150,12 @@ message ReleaseRequest {
 
 message ReleaseResponse {
   Hold hold = 1;
+}
+
+message DescribeWalletRequest {
+  string wallet_id = 1;
+}
+
+message DescribeWalletResponse {
+  Wallet wallet = 1;
 }
