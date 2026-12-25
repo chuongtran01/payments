@@ -13,8 +13,9 @@ const Stream = "TRANSFER"
 
 // Event types: a transfer is over.
 const (
-	Completed = "transfer.completed.v1"
-	Failed    = "transfer.failed.v1" // refused or reversed: nothing moved
+	Completed      = "transfer.completed.v1"
+	Failed         = "transfer.failed.v1" // refused or reversed: nothing moved
+	ReviewRequired = "transfer.review_required.v1"
 )
 
 // Subject is where events of type t are published.

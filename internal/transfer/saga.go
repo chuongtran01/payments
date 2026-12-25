@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/chuongtran01/payments/internal/platform/telemetry"
+	"github.com/chuongtran01/payments/internal/transfer/risk"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
@@ -26,6 +27,12 @@ var saga = map[State]struct {
 		run:      Wallet.Hold,
 		next:     FundsHeld,
 		rejected: Failed,
+	},
+	InReview: {
+		name:     "in_review",
+		run:      timedOut,
+		next:     "",
+		rejected: Compensating,
 	},
 	FundsHeld: {
 		name:     "capture",
@@ -46,6 +53,7 @@ var saga = map[State]struct {
 type Orchestrator struct {
 	store     *Store
 	wallet    Wallet
+	screener  Screener
 	logger    *slog.Logger
 	wake      chan struct{}
 	BatchSize int           // transfers per claim
@@ -54,10 +62,11 @@ type Orchestrator struct {
 	Backoff   time.Duration // the first retry's delay
 }
 
-func NewOrchestrator(store *Store, wallet Wallet, logger *slog.Logger) *Orchestrator {
+func NewOrchestrator(store *Store, wallet Wallet, screener Screener, logger *slog.Logger) *Orchestrator {
 	return &Orchestrator{
 		store:     store,
 		wallet:    wallet,
+		screener:  screener,
 		logger:    logger,
 		wake:      make(chan struct{}, 1),
 		BatchSize: 10,
@@ -123,13 +132,15 @@ func (o *Orchestrator) step(ctx context.Context, t Transfer) {
 	defer span.End()
 
 	log := o.logger.With("transfer", t.ID, "step", s.name)
-
-	err := s.run(o.wallet, ctx, t)
+	next, err := o.screen(ctx, t, s.next)
+	if err == nil {
+		err = s.run(o.wallet, ctx, t)
+	}
 
 	var rejection *Rejection
 	switch {
 	case err == nil:
-		t, err = o.store.Advance(ctx, t, s.next, Step{
+		t, err = o.store.Advance(ctx, t, next, Step{
 			Name:    s.name,
 			Outcome: "succeeded",
 			Detail:  "",
@@ -176,4 +187,37 @@ func (o *Orchestrator) step(ctx context.Context, t Transfer) {
 func (o *Orchestrator) backoff(attempts int32) time.Duration {
 	d := min(o.Backoff<<min(attempts, 16), time.Minute)
 	return (d/2 + rand.N(d/2+1)).Round(time.Millisecond)
+}
+
+func (o *Orchestrator) screen(ctx context.Context, t Transfer, next State) (State, error) {
+	if t.State != Pending {
+		return next, nil
+	}
+
+	a, err := o.screener.Screen(ctx, t)
+	if err != nil {
+		return "", err
+	}
+
+	if err := o.store.Decide(ctx, t.ID, a); err != nil {
+		return "", err
+	}
+
+	riskDecisions.WithLabelValues(a.Decision.String()).Inc()
+
+	switch a.Decision {
+	case risk.Deny:
+		return "", &Rejection{Reason: "risk_declined"}
+	case risk.Review:
+		return InReview, nil
+	}
+	return next, nil
+}
+
+// timedOut is the in_review step, and it always rejects. A transfer entering
+// in_review isn't due until ReviewTimeout has passed, and a reviewer's
+// decision moves it out of in_review. So if the orchestrator finds it still
+// in_review, nobody decided in time: reject it, and release the hold.
+func timedOut(Wallet, context.Context, Transfer) error {
+	return &Rejection{Reason: "review_timed_out"}
 }

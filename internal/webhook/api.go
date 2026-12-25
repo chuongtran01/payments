@@ -20,6 +20,7 @@ import (
 var EventTypes = []string{
 	transferevents.Completed,
 	transferevents.Failed,
+	transferevents.ReviewRequired,
 }
 
 // The API's JSON shapes. They're separate from the database models on

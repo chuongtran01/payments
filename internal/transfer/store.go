@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/chuongtran01/payments/internal/platform/apperr"
 	"github.com/chuongtran01/payments/internal/platform/events"
 	"github.com/chuongtran01/payments/internal/platform/telemetry"
+	"github.com/chuongtran01/payments/internal/transfer/risk"
 	"github.com/chuongtran01/payments/internal/transfer/transferdb"
 	"github.com/chuongtran01/payments/internal/transfer/transferevents"
 	"github.com/google/uuid"
@@ -17,14 +19,16 @@ import (
 )
 
 type Store struct {
-	pool *pgxpool.Pool
-	q    *transferdb.Queries
+	pool          *pgxpool.Pool
+	q             *transferdb.Queries
+	ReviewTimeout time.Duration // How long a transfer waits in review before it's rejected: nobody's money stays held forever
 }
 
 func NewStore(pool *pgxpool.Pool) *Store {
 	return &Store{
-		pool: pool,
-		q:    transferdb.New(pool),
+		pool:          pool,
+		q:             transferdb.New(pool),
+		ReviewTimeout: 24 * time.Hour,
 	}
 }
 
@@ -95,8 +99,17 @@ type Step struct {
 // Advance moves t to next, with its history, and an event if the saga is
 // over, in one transaction. If t changed since we read it: ErrStale.
 func (s *Store) Advance(ctx context.Context, t Transfer, next State, step Step) (Transfer, error) {
+	return s.advance(ctx, t, next, step, nil)
+}
+
+func (s *Store) advance(ctx context.Context, t Transfer, next State, step Step, extra func(*transferdb.Queries) error) (Transfer, error) {
 	if !t.State.CanBecome(next) {
 		return Transfer{}, fmt.Errorf("transfer %s: %s can't become %s", t.ID, t.State, next)
+	}
+
+	var wait time.Duration
+	if next == InReview {
+		wait = s.ReviewTimeout
 	}
 
 	var moved Transfer
@@ -109,6 +122,7 @@ func (s *Store) Advance(ctx context.Context, t Transfer, next State, step Step) 
 			Version:       t.version,
 			NextState:     string(next),
 			FailureReason: t.FailureReason,
+			WaitSeconds:   wait.Seconds(),
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrStale
@@ -121,8 +135,10 @@ func (s *Store) Advance(ctx context.Context, t Transfer, next State, step Step) 
 		if err := insertStep(ctx, q, t.ID, step); err != nil {
 			return err
 		}
-		if !next.Final() {
-			return nil
+		if extra != nil {
+			if err := extra(q); err != nil {
+				return err
+			}
 		}
 		return enqueue(ctx, q, moved)
 	})
@@ -164,12 +180,20 @@ func insertStep(ctx context.Context, q *transferdb.Queries, id uuid.UUID, step S
 	})
 }
 
-// enqueue writes a finished transfer's event to the outbox.
+// enqueue writes a t's evenet to outbox: when its saga is over, or when it waits for risk review. The other states have none
 func enqueue(ctx context.Context, q *transferdb.Queries, t Transfer) error {
-	typ := transferevents.Failed
-	if t.State == Completed {
+	var typ string
+	switch t.State {
+	case Completed:
 		typ = transferevents.Completed
+	case Failed, Reversed:
+		typ = transferevents.Failed
+	case InReview:
+		typ = transferevents.ReviewRequired
+	default:
+		return nil
 	}
+
 	evt, err := events.New(typ, t.ID, transferevents.Transfer{
 		ID:            t.ID,
 		UserID:        t.UserID,
@@ -193,4 +217,63 @@ func enqueue(ctx context.Context, q *transferdb.Queries, t Transfer) error {
 		Payload:      payload,
 		TraceContext: telemetry.Carry(ctx),
 	})
+}
+
+func (s *Store) Decide(ctx context.Context, id uuid.UUID, a risk.Assessment) error {
+	return s.q.InsertDecision(ctx, transferdb.InsertDecisionParams{
+		TransferID: id,
+		Decision:   a.Decision.String(),
+		Reasons:    a.Reasons,
+		DecidedBy:  "risk engine",
+	})
+}
+
+func (s *Store) PaidBefore(ctx context.Context, user, wallet uuid.UUID) (bool, error) {
+	paid, err := s.q.PaidBefore(ctx, transferdb.PaidBeforeParams{
+		UserID:     user,
+		ToWalletID: wallet,
+	})
+	if err != nil {
+		return false, fmt.Errorf("paid before: %w", err)
+	}
+	return paid, nil
+}
+
+type Verdict struct {
+	Approve  bool
+	Reviewer string
+	Note     string
+}
+
+// ErrNotInReview is returned when a transfer is not waiting for a decision: it never was, or someone, or the timeout, decided first
+var ErrNotInReview = fmt.Errorf("%w: transfer is not in review", apperr.ErrConflict)
+
+func (s *Store) Review(ctx context.Context, t Transfer, v Verdict) (Transfer, error) {
+	if t.State != InReview {
+		return Transfer{}, ErrNotInReview
+	}
+
+	next, outcome, decision := FundsHeld, "succeeded", "approve"
+	if !v.Approve {
+		next, outcome, decision = Compensating, "rejected", "reject"
+		t.FailureReason = "review_rejected"
+	}
+	step := Step{
+		Name:    "review",
+		Outcome: outcome,
+		Detail:  decision,
+	}
+	moved, err := s.advance(ctx, t, next, step, func(q *transferdb.Queries) error {
+		return q.InsertDecision(ctx, transferdb.InsertDecisionParams{
+			TransferID: t.ID,
+			Decision:   decision,
+			Note:       v.Note,
+			DecidedBy:  v.Reviewer,
+		})
+	})
+	if errors.Is(err, ErrStale) {
+		return Transfer{}, ErrNotInReview
+	}
+
+	return moved, err
 }
