@@ -8,7 +8,7 @@ A payments backend in Go, built as a set of small services: users sign up, open 
 |---|---|---|
 | `gateway` | 8080 (metrics 9080) | Public API: JWT auth, Redis rate limits, CORS; proxies to auth/transfer/webhook, calls wallet over gRPC |
 | `auth` | 8082 | Register, login, refresh/logout; signs Ed25519 JWTs |
-| `wallet` | 8081 HTTP, 9081 gRPC | Double-entry ledger, wallets, deposits, holds (`Hold`/`Capture`/`Release`) |
+| `wallet` | 8081 HTTP, 9081 gRPC | Double-entry ledger, wallets, deposits, holds (`Hold`/`Capture`/`Release`), currency conversion, statements; reconciles its ledger on a schedule |
 | `transfer` | 8083 | Transfer saga: risk check → hold → capture, releasing the hold if capture fails; velocity in Redis |
 | `notification` | 8084 | Consumes events, emails users (Mailpit), keeps dead letters |
 | `webhook` | 8085 | Users' endpoints; turns transfer events into signed deliveries, retried on a schedule |
@@ -24,7 +24,9 @@ Each service owns its own Postgres database (`wallet`, `auth`, `transfer`, `noti
 - **Idempotency**: `Idempotency-Key` header on deposits and transfers, backed by Postgres and Redis.
 - **Webhooks**: one delivery row per event per endpoint is both the work queue and the delivery log. Workers claim due rows with `FOR UPDATE SKIP LOCKED` and a one-minute lease, sign them the [Standard Webhooks](https://www.standardwebhooks.com/) way (HMAC-SHA256, `whsec_` secrets), and retry failures with backoff and jitter until they give up; users can replay. Endpoints can't point inside our network: the URL is checked when registered, and every connection's address after DNS. See [docs/webhooks.md](docs/webhooks.md).
 - **Currency conversion**: a quote prices it, exactly (rates in integer ten-billionths, `math/big`, one rounding, never in the user's favour), and is spent once. The conversion posts through the house's `fx` account in each currency, so each currency balances on its own. See [docs/fx.md](docs/fx.md).
-- **Scheduled jobs**: replicas campaign for a Postgres advisory lock; the leader runs the jobs, like the wallet's nightly reconciliation of its ledger, and `UNIQUE (job, slot)` in `job_runs` makes each slot run once. See [docs/scheduled-jobs.md](docs/scheduled-jobs.md).
+- **Scheduled jobs**: replicas campaign for a Postgres advisory lock; the leader runs the jobs, and `UNIQUE (job, slot)` in `job_runs` makes each slot run once. See [docs/scheduled-jobs.md](docs/scheduled-jobs.md).
+- **Reconciliation**: every night the wallet checks its ledger's invariants, in one snapshot: debits equal credits overall and in each transaction, no wallet overdrawn, the holds account matching the open holds, the outbox keeping up. Findings go to `job_runs`, the log, and a Grafana panel that turns red; `make reconciliation` lists them.
+- **Statements**: a wallet's entries for a period stream out as CSV, a page at a time from one snapshot, with a running balance. An error after the first bytes drops the connection, so a statement is never silently short. Text that would run as a spreadsheet formula is escaped. Finance gets a trial balance per currency, on an internal route.
 - **Observability**: OpenTelemetry traces across HTTP, gRPC, Postgres, the outbox and NATS (Jaeger); Prometheus metrics; a provisioned Grafana dashboard.
 
 ## Stack
@@ -63,7 +65,7 @@ make run-gateway
 
 Not both at once: they want the same ports. The Postgres init script creates the databases only with a new volume; on an older one, `docker exec payments-postgres psql -U payments -c 'CREATE DATABASE webhook'`.
 
-Then send the requests in [api/gateway.http](api/gateway.http) or [api/transfer.http](api/transfer.http) in order (register, log in, open a wallet, deposit, pay someone), or run `scripts/traffic.sh` for steady load.
+Then send the requests in [api/gateway.http](api/gateway.http), [api/transfer.http](api/transfer.http) or [api/reports.http](api/reports.http) in order (register, log in, open a wallet, deposit, pay someone), or run `scripts/traffic.sh` for steady load.
 
 | UI | URL |
 |---|---|
@@ -81,11 +83,13 @@ POST /v1/wallets
 GET  /v1/wallets/{id}
 GET  /v1/wallets/{id}/balance
 POST /v1/wallets/{id}/deposits
+GET  /v1/wallets/{id}/statement.csv?from=yyyy-mm-dd&to=yyyy-mm-dd   # up to a year, UTC days
 POST /v1/transfers
 GET  /v1/transfers/{id}
 POST /v1/fx/quotes                          # sell_amount or buy_amount
 POST /v1/fx/conversions                     # {quote_id}, spends the quote once
 POST /internal/transfers/{id}/approve | reject   # reviewers, on the transfer service (8083), not the gateway
+GET  /internal/trial-balance.csv?date=yyyy-mm-dd  # finance, on the wallet (8081), not the gateway
 POST   /v1/webhooks/endpoints               # returns the signing secret, once
 GET    /v1/webhooks/endpoints
 DELETE /v1/webhooks/endpoints/{id}
@@ -122,6 +126,7 @@ make generate                 # sqlc + buf lint + buf generate
 make migrate-new SERVICE=wallet name=add_x
 make dead-letters             # failed notifications
 make replay-dead-letters
+make reconciliation          # what the last ledger reconciliation found
 ```
 
 CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on every pull request and push to main: `go vet`, staticcheck and buf lint (with breaking-change checks on pull requests), the unit and race tests, and the load test against the whole stack in Compose. Only then does it build each service's image, and push it to GHCR from main. More in [docs/build-and-ci.md](docs/build-and-ci.md).
