@@ -164,9 +164,14 @@ func main() {
 	})
 	keys := idempotency.NewStore(pool, rdb)
 	api := http.NewServeMux()
-	wallet.NewHandler(svc, keys).Register(api)
+	handler := wallet.NewHandler(svc, keys)
+	handler.Register(api)
 	api.HandleFunc("/", httpx.NotFound)
 	mux.Handle("/v1/", verifier.Require(httpx.Routes(api)))
+
+	// Reports for finance: no user token, since users never reach them
+	handler.RegisterInternal(mux)
+
 	mux.HandleFunc("/", httpx.NotFound)
 
 	// The same service, over gRPC, for our other services. Every RPC needs an
