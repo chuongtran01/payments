@@ -23,6 +23,7 @@ import (
 	"github.com/chuongtran01/payments/internal/platform/health"
 	"github.com/chuongtran01/payments/internal/platform/httpx"
 	"github.com/chuongtran01/payments/internal/platform/idempotency"
+	"github.com/chuongtran01/payments/internal/platform/jobs"
 	"github.com/chuongtran01/payments/internal/platform/logging"
 	"github.com/chuongtran01/payments/internal/platform/natsx"
 	"github.com/chuongtran01/payments/internal/platform/outbox"
@@ -99,6 +100,7 @@ func main() {
 	}
 	logger.Info("connected to postgres", "max_conns", pool.Config().MaxConns)
 	outbox.RegisterMetrics(pool)
+	wallet.RegisterMetrics(pool)
 
 	rdb, err := redis.NewClient(cfg.RedisURL)
 	if err != nil {
@@ -154,7 +156,8 @@ func main() {
 		os.Exit(1)
 	}
 
-	svc := wallet.NewService(wallet.NewStore(pool)).WithFX(wallet.FX{
+	store := wallet.NewStore(pool)
+	svc := wallet.NewService(store).WithFX(wallet.FX{
 		Rates:    rates,
 		QuoteTTL: cfg.FXQuoteTTL,
 		FeeBps:   int64(cfg.FXFeeBps),
@@ -201,6 +204,20 @@ func main() {
 	defer stop()
 
 	go keys.Cleanup(ctx, time.Hour)
+
+	// Scheduled jobs: every replica campaigns, and only the leader runs them.
+	// They stop the moment we're asked to, so another replica takes over while we drain
+	runner := jobs.NewRunner(pool, logger, jobs.Job{
+		Name:  "reconcile",
+		Every: cfg.ReconcileEvery,
+		At:    cfg.ReconcileAt,
+		Run:   wallet.ReconcileJob(store, logger),
+	})
+	elector := jobs.NewElector(cfg.DatabaseURL, "wallet-jobs", logger)
+	var leader sync.WaitGroup
+	leader.Go(func() {
+		elector.Run(ctx, runner.Run)
+	})
 
 	// The outbox relay publishes our events. It has a context of its own, so
 	// it keeps publishing while the servers drain, and stops after them.
@@ -253,6 +270,7 @@ func main() {
 	// out on the next start: at least once.
 	stopRelay()
 	relay.Wait()
+	leader.Wait()
 	logger.Info("outbox relay stopped")
 
 	// Close the connections last: requests that were still finishing needed it
