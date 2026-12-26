@@ -11,4 +11,3 @@ CREATE TABLE job_runs (
     finished_at timestamptz,
     UNIQUE (job, slot)
 );
- 
