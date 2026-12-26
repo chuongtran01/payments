@@ -24,6 +24,7 @@ Each service owns its own Postgres database (`wallet`, `auth`, `transfer`, `noti
 - **Idempotency**: `Idempotency-Key` header on deposits and transfers, backed by Postgres and Redis.
 - **Webhooks**: one delivery row per event per endpoint is both the work queue and the delivery log. Workers claim due rows with `FOR UPDATE SKIP LOCKED` and a one-minute lease, sign them the [Standard Webhooks](https://www.standardwebhooks.com/) way (HMAC-SHA256, `whsec_` secrets), and retry failures with backoff and jitter until they give up; users can replay. Endpoints can't point inside our network: the URL is checked when registered, and every connection's address after DNS. See [docs/webhooks.md](docs/webhooks.md).
 - **Currency conversion**: a quote prices it, exactly (rates in integer ten-billionths, `math/big`, one rounding, never in the user's favour), and is spent once. The conversion posts through the house's `fx` account in each currency, so each currency balances on its own. See [docs/fx.md](docs/fx.md).
+- **Scheduled jobs**: replicas campaign for a Postgres advisory lock; the leader runs the jobs, like the wallet's nightly reconciliation of its ledger, and `UNIQUE (job, slot)` in `job_runs` makes each slot run once. See [docs/scheduled-jobs.md](docs/scheduled-jobs.md).
 - **Observability**: OpenTelemetry traces across HTTP, gRPC, Postgres, the outbox and NATS (Jaeger); Prometheus metrics; a provisioned Grafana dashboard.
 
 ## Stack
