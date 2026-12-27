@@ -5,8 +5,15 @@
 @bob = {{bobLogin.response.body.access_token}}
 @alicesWallet = {{aliceWallet.response.body.id}}
 @bobsWallet = {{bobWallet.response.body.id}}
-# The review API, on the transfer service itself: the gateway doesn't route it.
-@reviews = http://localhost:8083/internal/transfers
+@dana = {{danaLogin.response.body.access_token}}
+# The review API, on the transfer service's internal port: the gateway doesn't
+# route it. It takes the ops certificate, so once, in .vscode/settings.json:
+#   "rest-client.certificates": {
+#     "localhost:9083": { "cert": "${workspaceFolder}/secrets/tls/ops/cert.pem",
+#                         "key":  "${workspaceFolder}/secrets/tls/ops/key.pem" }
+#   }
+# and a reviewer's token: Dana's, below.
+@reviews = https://localhost:9083/internal/transfers
 
 ### Register Alice
 POST {{baseUrl}}/v1/auth/register
@@ -106,17 +113,42 @@ Authorization: Bearer {{alice}}
 GET {{baseUrl}}/v1/wallets/{{alicesWallet}}/balance
 Authorization: Bearer {{alice}}
 
-### Approve it, through the gateway?
-POST {{baseUrl}}/internal/transfers/{{big.response.body.id}}/approve
+### Register Dana, who reviews transfers
+POST {{baseUrl}}/v1/auth/register
 Content-Type: application/json
 
-{"reviewer": "dana@example.com", "note": "Called Alice: she's buying Bob's car."}
+{"email": "dana@example.com", "password": "{{password}}"}
+
+# Only an admin makes her a reviewer, by hand, before she logs in:
+#   docker compose exec postgres psql -U payments -d auth -c "UPDATE users SET roles = '{reviewer}' WHERE email = 'dana@example.com'"
+
+### Log in as Dana: her token says she's a reviewer
+# @name danaLogin
+POST {{baseUrl}}/v1/auth/login
+Content-Type: application/json
+
+{"email": "dana@example.com", "password": "{{password}}"}
+
+### Approve it, through the gateway? 404: it doesn't route the review API
+POST {{baseUrl}}/internal/transfers/{{big.response.body.id}}/approve
+Authorization: Bearer {{dana}}
+Content-Type: application/json
+
+{"note": "Called Alice: she's buying Bob's car."}
+
+### Approve it as Alice? 403: she isn't a reviewer
+POST {{reviews}}/{{big.response.body.id}}/approve
+Authorization: Bearer {{alice}}
+Content-Type: application/json
+
+{"note": "I'm sure it's fine."}
 
 ### Approve it
 POST {{reviews}}/{{big.response.body.id}}/approve
+Authorization: Bearer {{dana}}
 Content-Type: application/json
 
-{"reviewer": "dana@example.com", "note": "Called Alice: she's buying Bob's car."}
+{"note": "Called Alice: she's buying Bob's car."}
 
 ### Alice pays Bob twelve hundred dollars
 # @name big2
@@ -129,9 +161,10 @@ Content-Type: application/json
 
 ### Reject it
 POST {{reviews}}/{{big2.response.body.id}}/reject
+Authorization: Bearer {{dana}}
 Content-Type: application/json
 
-{"reviewer": "dana@example.com", "note": "Alice says she didn't send it."}
+{"note": "Alice says she didn't send it."}
 
 ### Where is the second one?
 GET {{baseUrl}}{{big2.response.headers.Location}}

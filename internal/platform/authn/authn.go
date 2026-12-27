@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -57,8 +58,18 @@ func NewVerifier(key ed25519.PublicKey) *Verifier {
 	}
 }
 
-func (v *Verifier) Verify(token string) (uuid.UUID, error) {
-	var claims jwt.RegisteredClaims
+type Claims struct {
+	jwt.RegisteredClaims
+	Roles []string `json:"roles,omitempty"`
+}
+
+type User struct {
+	ID    uuid.UUID
+	Roles []string
+}
+
+func (v *Verifier) Verify(token string) (User, error) {
+	var claims Claims
 	_, err := v.parser.ParseWithClaims(token, &claims, func(t *jwt.Token) (any, error) {
 		if kid, _ := t.Header["kid"].(string); kid != v.keyID {
 			return nil, fmt.Errorf("unknown key ID %q", kid)
@@ -66,17 +77,17 @@ func (v *Verifier) Verify(token string) (uuid.UUID, error) {
 		return v.key, nil
 	})
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("%w: %w", ErrInvalidToken, err)
+		return User{}, fmt.Errorf("%w: %w", ErrInvalidToken, err)
 	}
 
 	id, err := uuid.Parse(claims.Subject)
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("%w: subject %q is not a userID", err, claims.Subject)
+		return User{}, fmt.Errorf("%w: subject %q is not a userID", err, claims.Subject)
 	}
-	return id, nil
+	return User{ID: id, Roles: claims.Roles}, nil
 }
 
-type userIDKey struct{}
+type userKey struct{}
 
 func (v *Verifier) Require(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -87,15 +98,30 @@ func (v *Verifier) Require(next http.Handler) http.Handler {
 			return
 		}
 
-		id, err := v.Verify(token)
+		user, err := v.Verify(token)
 		if err != nil {
 			slog.InfoContext(r.Context(), "access token refused", "err", err)
 			w.Header().Set("WWW-Authenticate", `Bearer error="invalid token"`)
 			httpx.Error(w, r, ErrInvalidToken)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(withUser(r.Context(), id)))
+		next.ServeHTTP(w, r.WithContext(withUser(r.Context(), user)))
 	})
+}
+
+// RequireRole is middleware, behind Require, that only lets users with role
+// through. Anyone else gets a 403.
+func RequireRole(role string) httpx.Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			user, _ := r.Context().Value(userKey{}).(User)
+			if !slices.Contains(user.Roles, role) {
+				httpx.Error(w, r, fmt.Errorf("%w: only a %s may do this", apperr.ErrForbidden, role))
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 func bearer(value string) string {
@@ -106,14 +132,14 @@ func bearer(value string) string {
 	return token
 }
 
-func withUser(ctx context.Context, id uuid.UUID) context.Context {
-	ctx = context.WithValue(ctx, userIDKey{}, id)
-	return logging.With(ctx, slog.String("user_id", id.String()))
+func withUser(ctx context.Context, user User) context.Context {
+	ctx = context.WithValue(ctx, userKey{}, user)
+	return logging.With(ctx, slog.String("user_id", user.ID.String()))
 }
 
 func UserID(ctx context.Context) (uuid.UUID, bool) {
-	id, ok := ctx.Value(userIDKey{}).(uuid.UUID)
-	return id, ok
+	user, ok := ctx.Value(userKey{}).(User)
+	return user.ID, ok
 }
 
 func ReadPublicKey(path string) (ed25519.PublicKey, error) {

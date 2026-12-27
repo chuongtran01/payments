@@ -126,17 +126,13 @@ func (h *Handler) RegisterInternal(mux *http.ServeMux) {
 func (h *Handler) review(approve bool) httpx.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		var req struct {
-			Reviewer string `json:"reviewer"`
-			Note     string `json:"note"`
+			Note string `json:"note"`
 		}
 		if err := httpx.DecodeJSON(w, r, &req); err != nil {
 			return err
 		}
 
 		var v apperr.ValidationError
-		if req.Reviewer == "" {
-			v.Add("reviewer", "is required")
-		}
 		if req.Note == "" {
 			v.Add("note", "is required: say why")
 		}
@@ -154,10 +150,12 @@ func (h *Handler) review(approve bool) httpx.HandlerFunc {
 			return err
 		}
 
+		reviewer, _ := authn.UserID(r.Context())
+
 		t, err = h.store.Review(r.Context(), t, Verdict{
 			Approve:  approve,
 			Note:     req.Note,
-			Reviewer: req.Reviewer,
+			Reviewer: reviewer.String(),
 		})
 		if err != nil {
 			return err

@@ -34,7 +34,7 @@ func (s *Signer) PublicKey() ed25519.PublicKey {
 	return s.key.Public().(ed25519.PublicKey)
 }
 
-func (s *Signer) Issue(userID uuid.UUID, now time.Time) (string, error) {
+func (s *Signer) Issue(userID uuid.UUID, now time.Time, roles ...string) (string, error) {
 	claims := jwt.RegisteredClaims{
 		Issuer:    authn.Issuer,
 		Subject:   userID.String(),
@@ -44,7 +44,7 @@ func (s *Signer) Issue(userID uuid.UUID, now time.Time) (string, error) {
 		ID:        uuid.NewString(), // unique per token, for logs and audits
 	}
 
-	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims)
+	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, authn.Claims{RegisteredClaims: claims, Roles: roles})
 	token.Header["kid"] = s.keyID
 	signed, err := token.SignedString(s.key)
 	if err != nil {
