@@ -22,6 +22,7 @@ type Config struct {
 	NATSURL         string
 	AuthURL         string
 	SMTPAddr        string
+	TLSDir          string
 }
 
 // loadConfig reads the configuration. Everything has a sensible default except
@@ -37,8 +38,9 @@ func loadConfig(env *config.Env) (Config, error) {
 		WalletAddr:      env.String("NOTIFICATION_WALLET_ADDR", "dns:///localhost:9081"),
 		DBMaxConns:      env.Int("NOTIFICATION_DB_MAX_CONNS", 10),
 		NATSURL:         env.String("NOTIFICATION_NATS_URL", "nats://localhost:4222"),
-		AuthURL:         env.String("NOTIFICATION_AUTH_URL", "http://localhost:8082"),
+		AuthURL:         env.String("NOTIFICATION_AUTH_URL", "https://auth:9082"),
 		SMTPAddr:        env.String("NOTIFICATION_SMTP_ADDR", "localhost:1025"),
+		TLSDir:          env.String("NOTIFICATION_TLS_DIR", "/secrets/tls/notification"),
 	}
 	// Text logs for humans in development, JSON for log collectors in production.
 	format := "text"

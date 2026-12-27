@@ -55,6 +55,11 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.Handle("POST /v1/auth/logout", httpx.HandlerFunc(h.logout))
 	mux.Handle("GET /v1/auth/me", h.verifier.Require(httpx.HandlerFunc(h.me)))
 	mux.Handle("GET /internal/users/{id}", httpx.HandlerFunc(h.user))
+	mux.Handle("GET /v1/auth/me", h.verifier.Require(httpx.HandlerFunc(h.me)))
+}
+
+func (h *Handler) RegisterInternal(mux *http.ServeMux) {
+	mux.Handle("GET /internal/users/{id}", httpx.HandlerFunc(h.user))
 }
 
 func (h *Handler) register(w http.ResponseWriter, r *http.Request) error {

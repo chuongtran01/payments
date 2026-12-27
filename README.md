@@ -24,6 +24,7 @@ Each service owns its own Postgres database (`wallet`, `auth`, `transfer`, `noti
 - **Idempotency**: `Idempotency-Key` header on deposits and transfers, backed by Postgres and Redis.
 - **Webhooks**: one delivery row per event per endpoint is both the work queue and the delivery log. Workers claim due rows with `FOR UPDATE SKIP LOCKED` and a one-minute lease, sign them the [Standard Webhooks](https://www.standardwebhooks.com/) way (HMAC-SHA256, `whsec_` secrets), and retry failures with backoff and jitter until they give up; users can replay. Endpoints can't point inside our network: the URL is checked when registered, and every connection's address after DNS. See [docs/webhooks.md](docs/webhooks.md).
 - **Currency conversion**: a quote prices it, exactly (rates in integer ten-billionths, `math/big`, one rounding, never in the user's favour), and is spent once. The conversion posts through the house's `fx` account in each currency, so each currency balances on its own. See [docs/fx.md](docs/fx.md).
+- **Mutual TLS**: every call between our services is over mTLS, with a certificate from our CA naming each side. The name decides who may call what, per gRPC service or internal route; being inside the network proves nothing. See [docs/mtls.md](docs/mtls.md).
 - **Scheduled jobs**: replicas campaign for a Postgres advisory lock; the leader runs the jobs, and `UNIQUE (job, slot)` in `job_runs` makes each slot run once. See [docs/scheduled-jobs.md](docs/scheduled-jobs.md).
 - **Reconciliation**: every night the wallet checks its ledger's invariants, in one snapshot: debits equal credits overall and in each transaction, no wallet overdrawn, the holds account matching the open holds, the outbox keeping up. Findings go to `job_runs`, the log, and a Grafana panel that turns red; `make reconciliation` lists them.
 - **Statements**: a wallet's entries for a period stream out as CSV, a page at a time from one snapshot, with a running balance. An error after the first bytes drops the connection, so a statement is never silently short. Text that would run as a spreadsheet formula is escaped. Finance gets a trial balance per currency, on an internal route.
@@ -39,6 +40,7 @@ Requires Go, Docker, `openssl`; `migrate` to run services outside Docker; `sqlc`
 
 ```sh
 make keys                     # Ed25519 key pair for JWTs, in secrets/
+make certs                    # mTLS certificates for each service, in secrets/tls/, for a week
 ```
 
 Then either run everything in Docker, each service from its image, after its migration:

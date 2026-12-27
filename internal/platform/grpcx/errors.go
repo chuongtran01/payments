@@ -45,6 +45,8 @@ func ToStatus(err error) *status.Status {
 		return status.New(codes.Aborted, err.Error())
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return status.FromContextError(err)
+	case errors.Is(err, apperr.ErrForbidden):
+		return status.New(codes.PermissionDenied, err.Error())
 	default:
 		return status.New(codes.Internal, "internal error")
 	}

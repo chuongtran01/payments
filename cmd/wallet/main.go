@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -25,6 +26,7 @@ import (
 	"github.com/chuongtran01/payments/internal/platform/idempotency"
 	"github.com/chuongtran01/payments/internal/platform/jobs"
 	"github.com/chuongtran01/payments/internal/platform/logging"
+	"github.com/chuongtran01/payments/internal/platform/mtls"
 	"github.com/chuongtran01/payments/internal/platform/natsx"
 	"github.com/chuongtran01/payments/internal/platform/outbox"
 	"github.com/chuongtran01/payments/internal/platform/postgres"
@@ -34,6 +36,7 @@ import (
 	"github.com/chuongtran01/payments/internal/wallet/walletevents"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"google.golang.org/grpc/credentials"
 	grpchealth "google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/reflection"
@@ -136,6 +139,13 @@ func main() {
 	}
 	verifier := authn.NewVerifier(pub)
 
+	// Our certificate, and our CA's: for mTLS with our other services
+	certs, err := mtls.Load(cfg.TLSDir)
+	if err != nil {
+		logger.Error("load certificiates", "err", err)
+		os.Exit(1)
+	}
+
 	probes := health.New(
 		logger,
 		map[string]health.Check{
@@ -170,7 +180,10 @@ func main() {
 	mux.Handle("/v1/", verifier.Require(httpx.Routes(api)))
 
 	// Reports for finance: no user token, since users never reach them
-	handler.RegisterInternal(mux)
+	internal := http.NewServeMux()
+	handler.RegisterInternal(internal)
+	internal.HandleFunc("/", httpx.NotFound)
+	mux.Handle("/internal/", mtls.Allow("ops")(httpx.Routes(internal)))
 
 	mux.HandleFunc("/", httpx.NotFound)
 
@@ -181,7 +194,16 @@ func main() {
 		healthpb.Health_ServiceDesc.ServiceName,
 		walletv1.HoldService_ServiceDesc.ServiceName,
 	}
-	grpcSrv := grpcx.NewServer(logger, verifier.UnaryInterceptor(noToken...))
+	grpcSrv := grpcx.NewServer(
+		logger,
+		credentials.NewTLS(certs.Server()),
+		mtls.Authorize(map[string][]string{
+			walletv1.WalletService_ServiceDesc.ServiceName: {"gateway"},
+			walletv1.HoldService_ServiceDesc.ServiceName:   {"transfer"},
+			healthpb.Health_ServiceDesc.ServiceName:        {"gateway", "transfer"},
+		}),
+		verifier.UnaryInterceptor(noToken...),
+	)
 	walletv1.RegisterWalletServiceServer(grpcSrv, wallet.NewGRPCServer(svc, keys))
 	walletv1.RegisterHoldServiceServer(grpcSrv, wallet.NewHoldServer(svc))
 	healthSrv := grpchealth.NewServer()
@@ -234,6 +256,18 @@ func main() {
 		logger.Info("wallet service listening", "addr", srv.Addr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("server failed", "err", err)
+			os.Exit(1)
+		}
+	}()
+
+	// Internal port: same routes, over mTLS. Only what comes in through it gets past mtls.Allow
+	go func() {
+		lis, err := tls.Listen("tcp", cfg.InternalAddr, certs.Server())
+		if err == nil {
+			err = srv.Serve(lis)
+		}
+		if !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("internal server failed", "err", err)
 			os.Exit(1)
 		}
 	}()

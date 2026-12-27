@@ -27,6 +27,8 @@ type Config struct {
 	FXFeeBps        int
 	ReconcileEvery  time.Duration
 	ReconcileAt     time.Duration
+	TLSDir          string // our ceritifcate and key, and our CA's: for mTLS
+	InternalAddr    string // the internal route, over mTLS
 }
 
 // loadConfig reads the configuration. Everything has a sensible default except
@@ -49,6 +51,8 @@ func loadConfig(env *config.Env) (Config, error) {
 		FXFeeBps:        env.Int("WALLET_FX_FEE_BPS", 50),
 		ReconcileEvery:  env.Duration("WALLET_RECONCILE_EVERY", 24*time.Hour),
 		ReconcileAt:     env.Duration("WALLET_RECONCILE_AT", 2*time.Hour),
+		TLSDir:          env.String("WALLET_TLS_DIR", "serects/tls/wallet"),
+		InternalAddr:    env.String("WALLET_INTERNAL_ADDR", ":9091"),
 	}
 	// Text logs for humans in development, JSON for log collectors in production.
 	format := "text"

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 	"github.com/chuongtran01/payments/internal/platform/health"
 	"github.com/chuongtran01/payments/internal/platform/httpx"
 	"github.com/chuongtran01/payments/internal/platform/logging"
+	"github.com/chuongtran01/payments/internal/platform/mtls"
 	"github.com/chuongtran01/payments/internal/platform/natsx"
 	"github.com/chuongtran01/payments/internal/platform/outbox"
 	"github.com/chuongtran01/payments/internal/platform/postgres"
@@ -31,6 +33,7 @@ import (
 	"github.com/chuongtran01/payments/internal/wallet/walletclient"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"google.golang.org/grpc/credentials"
 )
 
 // version is stamped at build time: go build -ldflags "-X main.version=v1.2.3".
@@ -121,7 +124,16 @@ func main() {
 	}
 	verifier := authn.NewVerifier(pub)
 
-	wallet, err := walletclient.New(cfg.WalletAddr, 3*time.Second)
+	// Our certificate, and our CA's: for mTLS with our other services
+	certs, err := mtls.Load(cfg.TLSDir)
+	if err != nil {
+		logger.Error("load certificiates", "err", err)
+		os.Exit(1)
+	}
+
+	// wallet's GRPC API, over mTLS. Each call gets 3s, retires included
+	creds := credentials.NewTLS(certs.Client("wallet"))
+	wallet, err := walletclient.New(cfg.WalletAddr, creds, 3*time.Second)
 	if err != nil {
 		logger.Error("wallet client", "err", err)
 		os.Exit(1)
@@ -166,10 +178,14 @@ func main() {
 	api := http.NewServeMux()
 	handler := transfer.NewHandler(store, orchestrator.Wake)
 	handler.Register(api)
-
 	api.HandleFunc("/", httpx.NotFound)
 	mux.Handle("/v1/", verifier.Require(httpx.Routes(api)))
-	handler.RegisterInternal(mux)
+
+	// Review API, over mTLS: only ops may call it
+	internal := http.NewServeMux()
+	handler.RegisterInternal(internal)
+	internal.HandleFunc("/", httpx.NotFound)
+	mux.Handle("/internal/", mtls.Allow("ops")(httpx.Routes(internal)))
 
 	mux.HandleFunc("/", httpx.NotFound)
 
@@ -202,6 +218,18 @@ func main() {
 		logger.Info("transfer service listening", "addr", srv.Addr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("server failed", "err", err)
+			os.Exit(1)
+		}
+	}()
+
+	// Internal port: same routes, over mTLS. Only what comes in through it gets past mtls.Allow
+	go func() {
+		lis, err := tls.Listen("tcp", cfg.InternalAddr, certs.Server())
+		if err == nil {
+			err = srv.Serve(lis)
+		}
+		if !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("internal server failed", "err", err)
 			os.Exit(1)
 		}
 	}()

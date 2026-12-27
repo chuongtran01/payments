@@ -14,6 +14,7 @@ var (
 	ErrNotFound        = errors.New("not found")
 	ErrConflict        = errors.New("conflict")
 	ErrUnauthenticated = errors.New("unauthenticated")
+	ErrForbidden       = errors.New("forbidden") // We know who the caller is, and they may not do this
 )
 
 // ValidationError reports which fields of a request are invalid, and why.
