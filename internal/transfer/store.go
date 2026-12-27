@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/chuongtran01/payments/internal/platform/apperr"
+	"github.com/chuongtran01/payments/internal/platform/audit"
 	"github.com/chuongtran01/payments/internal/platform/events"
 	"github.com/chuongtran01/payments/internal/platform/telemetry"
 	"github.com/chuongtran01/payments/internal/transfer/risk"
@@ -102,7 +103,7 @@ func (s *Store) Advance(ctx context.Context, t Transfer, next State, step Step) 
 	return s.advance(ctx, t, next, step, nil)
 }
 
-func (s *Store) advance(ctx context.Context, t Transfer, next State, step Step, extra func(*transferdb.Queries) error) (Transfer, error) {
+func (s *Store) advance(ctx context.Context, t Transfer, next State, step Step, extra func(pgx.Tx) error) (Transfer, error) {
 	if !t.State.CanBecome(next) {
 		return Transfer{}, fmt.Errorf("transfer %s: %s can't become %s", t.ID, t.State, next)
 	}
@@ -136,7 +137,7 @@ func (s *Store) advance(ctx context.Context, t Transfer, next State, step Step, 
 			return err
 		}
 		if extra != nil {
-			if err := extra(q); err != nil {
+			if err := extra(tx); err != nil {
 				return err
 			}
 		}
@@ -263,12 +264,27 @@ func (s *Store) Review(ctx context.Context, t Transfer, v Verdict) (Transfer, er
 		Outcome: outcome,
 		Detail:  decision,
 	}
-	moved, err := s.advance(ctx, t, next, step, func(q *transferdb.Queries) error {
-		return q.InsertDecision(ctx, transferdb.InsertDecisionParams{
+	moved, err := s.advance(ctx, t, next, step, func(tx pgx.Tx) error {
+		err := s.q.WithTx(tx).InsertDecision(ctx, transferdb.InsertDecisionParams{
 			TransferID: t.ID,
 			Decision:   decision,
 			Note:       v.Note,
 			DecidedBy:  v.Reviewer,
+		})
+		if err != nil {
+			return err
+		}
+
+		return audit.Record(ctx, tx, audit.Event{
+			Actor:  v.Reviewer,
+			Action: "transfer." + decision,
+			Target: t.ID.String(),
+			Details: map[string]any{
+				"note":     v.Note,
+				"amount":   t.Amount,
+				"currency": t.Currency,
+				"user_id":  t.UserID,
+			},
 		})
 	})
 	if errors.Is(err, ErrStale) {
