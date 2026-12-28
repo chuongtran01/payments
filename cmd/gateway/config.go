@@ -30,6 +30,7 @@ type Config struct {
 	TransferURL     *url.URL
 	WalletAPI       *url.URL
 	TLSDir          string
+	InternalAddr    string
 }
 
 // loadConfig reads the configuration. Everything has a sensible default except
@@ -53,6 +54,7 @@ func loadConfig(env *config.Env) (Config, error) {
 		TransferURL:     config.Parse(env, "GATEWAY_TRANSFER_URL", &url.URL{Scheme: "http", Host: "localhost:8083"}, url.Parse),
 		WalletAPI:       config.Parse(env, "GATEWAY_WALLET_API", &url.URL{Scheme: "http", Host: "localhost:8081"}, url.Parse),
 		TLSDir:          env.String("GATEWAY_TLS_DIR", "secrets/tls/gateway"),
+		InternalAddr:    env.String("GATEWAY_INTERNAL_ADDR", ":9088"),
 	}
 
 	// Text logs for humans in development, JSON for log collectors in production.

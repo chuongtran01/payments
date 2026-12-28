@@ -18,6 +18,7 @@ import (
 	"github.com/chuongtran01/payments/internal/fx"
 	"github.com/chuongtran01/payments/internal/platform/authn"
 	"github.com/chuongtran01/payments/internal/platform/config"
+	"github.com/chuongtran01/payments/internal/platform/debug"
 	"github.com/chuongtran01/payments/internal/platform/health"
 	"github.com/chuongtran01/payments/internal/platform/httpx"
 	"github.com/chuongtran01/payments/internal/platform/logging"
@@ -190,6 +191,9 @@ func main() {
 		verifier.Require,
 		authn.RequireRole("reviewer")),
 	)
+
+	// Go's profiler, for our ops tools: their certificate, and no reviewer
+	mux.Handle("/internal/debug/", mtls.Allow("ops")(debug.Handler()))
 
 	mux.HandleFunc("/", httpx.NotFound)
 

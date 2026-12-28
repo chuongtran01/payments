@@ -20,6 +20,7 @@ import (
 	"github.com/chuongtran01/payments/internal/fx"
 	"github.com/chuongtran01/payments/internal/platform/authn"
 	"github.com/chuongtran01/payments/internal/platform/config"
+	"github.com/chuongtran01/payments/internal/platform/debug"
 	"github.com/chuongtran01/payments/internal/platform/grpcx"
 	"github.com/chuongtran01/payments/internal/platform/health"
 	"github.com/chuongtran01/payments/internal/platform/httpx"
@@ -184,6 +185,9 @@ func main() {
 	handler.RegisterInternal(internal)
 	internal.HandleFunc("/", httpx.NotFound)
 	mux.Handle("/internal/", mtls.Allow("ops")(httpx.Routes(internal)))
+
+	// Go's profiler, for our ops tools: over mTLS, on internal port
+	mux.Handle("/internal/debug/", mtls.Allow("ops")(debug.Handler()))
 
 	mux.HandleFunc("/", httpx.NotFound)
 

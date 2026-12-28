@@ -238,7 +238,7 @@ services:
       GATEWAY_IP_LIMIT: ${GATEWAY_IP_LIMIT:-20}
       GATEWAY_TLS_DIR: /run/secrets/gateway_tls
     secrets: [ auth_public_key, gateway_tls ]
-    ports: [ "8080:8080", "9080:9080" ]
+    ports: [ "8080:8080", "9080:9080", "9088:9088" ]
     depends_on:
       wallet: { condition: service_healthy }
       auth: { condition: service_healthy }
