@@ -7,6 +7,10 @@ on:
   push:
     branches: [ main ]
     paths-ignore: [ "docs/**", "api/**", "scripts/**", "README.md" ]
+  # New vulnerabilities are found in code that hasn't changed: main gets
+  # checked every morning too.
+  schedule:
+    - cron: "0 6 * * *"
 
 # A new push to a PR cancels the run that's still going on.
 # On main, every commit gets a complete run, and its images
@@ -28,6 +32,8 @@ jobs:
           go-version-file: go.mod # the version in go.mod, nothing else
       - run: go vet ./...
       - run: go tool staticcheck ./...
+      - run: go mod verify
+      - run: go tool govulncheck ./...
       # buf lints our contracts and, on pull requests, refuses breaking changes,
       # compared with the base branch. Nothing is pushed to the Buf registry.
       - uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6 # v1.7.0
@@ -66,8 +72,11 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod # the version in go.mod, nothing else
       # Throwaway keys, readable by the containers' user: on Linux, that's not us.
-      - run: make keys && chmod a+r secrets/*
+      - run: make keys certs && chmod -R a+rX secrets
       - run: docker compose --profile app up -d --build --wait
         env:
           GATEWAY_IP_LIMIT: 1000 # k6 signs up fifty users, from one address
@@ -81,6 +90,7 @@ jobs:
   # It waits for every check, the load test too: only what passed is published.
   images:
     needs: [lint, test, integration, loadtest]
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     permissions:
       contents: read

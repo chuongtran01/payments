@@ -160,7 +160,7 @@ func main() {
 	mux.Handle("GET /metrics", promhttp.Handler())
 
 	// The wallet API, and a JSON 404 for everything else
-	rates, err := fx.DevRates()
+	rates, err := fx.DevRates(cfg.Env)
 	if err != nil {
 		logger.Error("fx rates", "err", err)
 		os.Exit(1)

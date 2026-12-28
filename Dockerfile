@@ -2,7 +2,7 @@
 # One Dockerfile for all 5 services: docker build --build-arg SERVICE=wallet .
 
 # Base image holding the toolchain for all services
-FROM golang:1.27.4-alpine AS build
+FROM golang:1.27.5-alpine AS build
 WORKDIR /src
 
 # Cache the dependencies
