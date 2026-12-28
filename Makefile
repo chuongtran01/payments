@@ -116,6 +116,14 @@ reconciliation:
 		AS d(\"check\" text, ref text, currency text, expected bigint, actual bigint) \
 		WHERE id = (SELECT max(id) FROM job_runs WHERE job = 'reconcile' AND status = 'succeeded')"
 
+# The slowest queries on average, in every database, since Postgres started:
+# SELECT pg_stat_statements_reset() starts the count again.
+.PHONY: slow-queries
+slow-queries:
+	@docker compose exec -T postgres psql -U payments -c "SELECT calls, round(mean_exec_time) AS mean_ms, \
+		left(regexp_replace(query, '\s+', ' ', 'g'), 80) AS query FROM pg_stat_statements \
+		ORDER BY mean_exec_time DESC LIMIT 8"
+
 # The public API on port 8080, in front of the other services.
 run-gateway:
 	@go build -ldflags "-X main.version=$(VERSION)" -o bin/gateway ./cmd/gateway
