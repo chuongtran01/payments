@@ -48,8 +48,9 @@ TLS 1.3 only: we control both ends.
 | wallet (gRPC) | 9081 | `wallet.v1.WalletService` | gateway |
 | | | `wallet.v1.HoldService` | transfer |
 | | | `grpc.health.v1.Health` | gateway, transfer |
-| wallet | 9091 | `/internal/` (trial balance) | ops |
-| transfer | 9083 | `/internal/` (approve, reject) | ops |
+| wallet | 9091 | `/internal/` (trial balance, profiler) | ops |
+| transfer | 9083 | `/internal/` (approve, reject, profiler) | ops |
+| gateway | 9088 | `/internal/debug/` (profiler) | ops |
 | auth | 9082 | `/internal/` (a user, for their email) | notification |
 
 A gRPC service missing from `Authorize`'s map can't be called at all. The internal HTTP routes are served only on the internal port, over TLS: on the public port `r.TLS` is nil, so `Allow` refuses them.
