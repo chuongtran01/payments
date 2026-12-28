@@ -89,7 +89,7 @@ func (s *Store) Statement(ctx context.Context, acc Account, since, until time.Ti
 
 		page := walletdb.StatementPageParams{
 			AccountID: acc.ID,
-			Since:     since,
+			AfterAt:   since,
 			Until:     until,
 			PageSize:  statementPage,
 		}
@@ -116,6 +116,7 @@ func (s *Store) Statement(ctx context.Context, acc Account, since, until time.Ti
 				if !yield(line, nil) {
 					return // the caller stopped
 				}
+				page.AfterAt = e.CreatedAt
 				page.AfterID = e.ID // the next page starts after this entry
 			}
 			if len(entries) < statementPage {
