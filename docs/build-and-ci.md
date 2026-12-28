@@ -41,7 +41,7 @@ docker compose --profile app up -d --build --wait
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every pull request and every push to main, unless only `docs/`, `README.md`, `api/` or `scripts/` changed.
+`.github/workflows/ci.yml` runs on every pull request and every push to main, unless only `docs/`, `README.md`, `api/` or `scripts/` changed, and on main every morning at 06:00 UTC.
 
 ```mermaid
 flowchart LR
@@ -53,11 +53,11 @@ flowchart LR
 
 | Job | Runs |
 |---|---|
-| `lint` | `go vet`, staticcheck, `buf lint`; on pull requests, `buf breaking` against the base branch |
+| `lint` | `go vet`, staticcheck, `go mod verify`, govulncheck, `buf lint`; on pull requests, `buf breaking` against the base branch |
 | `test` | `make test` |
 | `integration` | `make test-race` (testcontainers on the runner's Docker) |
 | `loadtest` | the whole stack in Compose, then k6; prints the Compose logs if it fails |
-| `images` | one image per service, in parallel, only after every check passed |
+| `images` | one image per service, in parallel, only after every check passed; not on the morning run |
 
 - **Images**: pull requests only build them. Main pushes them to
   `ghcr.io/<owner>/payments/<service>:<commit sha>`, with the built-in
@@ -69,6 +69,14 @@ flowchart LR
   tag can't change what runs.
 - **Concurrency**: a new push to a pull request cancels its running workflow;
   every commit on main gets a full run.
+
+## Vulnerabilities and upgrades
+
+- **Found**: govulncheck fails `lint` if our code calls a known vulnerability.
+  New ones are found in code that hasn't changed, so main is checked every
+  morning too.
+- **Fixed** by hand: `go get <module>@<fixed version>` (govulncheck says which),
+  `go mod tidy`, then `go tool govulncheck ./...`.
 
 ## Adding a service
 
