@@ -18,7 +18,7 @@ step history.
 | `GRPCServer.Transfer` | `internal/wallet/grpc.go` (~105) |
 | `Transfer` RPC, `TransferRequest`, `TransferResponse` | `proto/wallet/v1/wallet.proto`, then `make generate` |
 | `Transfer` entry in the retry policy | `internal/wallet/walletclient/client.go` (~35, and the comment above it) |
-| Wallet HTTP transfer route | `internal/wallet/http.go` (~224) |
+| Wallet HTTP transfer route | `internal/wallet/http.go` (~91) |
 | Leftover `Transfer` doc comment on `Deposit` | `proto/wallet/v1/wallet.proto` (~35) |
 
 Notes:
@@ -26,38 +26,41 @@ Notes:
 - Keep `walletevents.TransferCompleted`: `SettleHold` still enqueues it on capture.
 - Keep `Store.Transfer` until the hold tests cover the same ground (see below).
 
-## 2. The wallet's HTTP layer
+## 2. Part of the wallet's HTTP layer
 
-`internal/wallet/http.go` and `http_test.go`, registered at `cmd/wallet/main.go`
-(`wallet.NewHandler(svc, keys).Register(api)`). The gateway's REST layer plus
-gRPC replaces it. Check nothing else (scripts, `api/*.http`) calls the wallet's
-HTTP port before deleting.
+`internal/wallet/http.go` can't go as a whole: the gateway proxies statements
+(`statement.csv`) and FX (`/v1/fx/`) to it, and finance's trial balance is on
+its internal port. What the gateway serves over gRPC instead is duplicated
+here, and can go, with its cases in `http_test.go`:
 
-## 3. Possible leftovers in the gateway
+- `POST /v1/wallets`, `GET /v1/wallets/{id}`, `/balance`, `/deposits`, `/entries`
+- `POST /v1/transfers` (part of section 1)
 
-- `transferJSON` in `internal/gateway/wallet.go` (~38): likely unused now that
-  the transfer handler is gone. Check with `go vet` / a grep.
+Check nothing else (scripts, `api/*.http`) calls those on the wallet's port
+first.
 
-## 4. Tests
+## 3. Tests
 
 - `internal/wallet/transfer_test.go`: concurrent transfers and deadlock-free
   lock ordering.
 - Transfer cases in `grpc_test.go` and `events_test.go`.
 
-Before deleting, port the useful cases to holds. There are no hold tests yet:
-- Place, capture and release; repeating each call changes nothing.
+Before deleting, port the useful cases to holds. `books_test.go` already
+places, captures and releases holds under load, and the books balance, and
+reconciliation's `holds_account` check compares the `holds` account with the
+`held` rows. Still missing:
+- Repeating a capture or release changes nothing.
 - Insufficient funds; capture into a frozen or other-currency wallet.
 - Capture vs release racing on the same hold.
-- The `holds` account balance equals the sum of `held` rows.
 
 ## Not removable, but worth fixing at the same time
 
 - `000005_holds` up migration: add `ON CONFLICT DO NOTHING` on the `holds`
   system accounts so it can be re-run.
-- `HoldService` is unauthenticated and takes `owner_id` from the request.
-- Capture reads `Frozen` without locking the receiver.
-- `GET /internal/users/{id}` on the auth service (`internal/auth/http.go`) has
-  no auth check: anyone who can reach the auth service's port can look up any
-  user, email included. The gateway doesn't route `/internal/`, so it's closed
-  from outside, but nothing stops a caller inside the network. Also, a malformed
-  ID returns the raw parse error (likely a 500, not a 404).
+- `HoldService` takes `owner_id` from the request. Only the transfer service
+  may call it now (mTLS), so it's trusted, but the wallet could check the owner
+  itself.
+- Capture reads `Frozen` without locking the receiver (`SettleHold`,
+  `internal/wallet/holds.go`): a wallet frozen meanwhile can still be paid.
+- `GET /internal/users/{id}` on the auth service: a malformed ID returns the
+  raw parse error, a 500, not a 400 or 404.
