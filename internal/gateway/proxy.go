@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"sync"
 	"time"
 
 	"github.com/chuongtran01/payments/internal/platform/httpx"
@@ -39,7 +40,31 @@ func newProxy(target *url.URL) *httputil.ReverseProxy {
 			return nil
 		},
 		ErrorHandler: proxyError,
+		BufferPool:   buffers,
 	}
+}
+
+// buffers lends every proxy a 32 KB buffer to copy a response with, and takes it back afterwards. Without one, each response gets a buffer of its own
+var buffers = &bufferPool{
+	pool: sync.Pool{
+		New: func() any {
+			b := make([]byte, 32<<10)
+			return &b
+		},
+	},
+}
+
+// bufferPool is a sync.Pool, as an httputil.BufferPool. It keeps pointers to slices: putting a slice itself in a sync.Pool allocates, every time
+type bufferPool struct {
+	pool sync.Pool
+}
+
+func (p *bufferPool) Get() []byte {
+	return *p.pool.Get().(*[]byte)
+}
+
+func (p *bufferPool) Put(b []byte) {
+	p.pool.Put(&b)
 }
 
 func proxyError(w http.ResponseWriter, r *http.Request, err error) {
