@@ -150,3 +150,25 @@ keys:
 .PHONY: certs
 certs:
 	@go run ./cmd/devca -dir secrets/tls gateway wallet auth transfer notification ops
+
+# Kubernetees, on this machine. Create, then apply: the same line creates an object for the first time, and updates it every time after
+KUBE_APPLY := --dry-run=client -o yaml | kubectl apply -f -
+
+# The cluster's Secrets, from files in secrets/ and the development passwords
+# in deploy/postgres: never in git, never in the chart.
+.PHONY: k8s-secrets
+k8s-secrets:
+	@kubectl create secret generic postgres --from-literal=password=payments $(KUBE_APPLY)
+	@kubectl create secret generic auth-private-key \
+		--from-file=private.pem=secrets/auth_ed25519.pem $(KUBE_APPLY)
+	@kubectl create secret generic auth-public-key \
+		--from-file=public.pem=secrets/auth_ed25519.pub.pem $(KUBE_APPLY)
+	@for s in gateway wallet auth transfer notification; do \
+		kubectl create secret generic $$s-tls --from-file=secrets/tls/$$s $(KUBE_APPLY); \
+	done
+	@for s in wallet auth transfer notification webhook; do \
+		kubectl create secret generic $$s-db \
+			--from-literal=url=postgres://$${s}_app:$${s}_app@postgres:5432/$$s?sslmode=disable \
+			--from-literal=owner-url=postgres://$${s}_owner:$${s}_owner@postgres:5432/$$s?sslmode=disable \
+			$(KUBE_APPLY); \
+	done
