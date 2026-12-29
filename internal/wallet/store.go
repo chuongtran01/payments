@@ -45,25 +45,34 @@ var ErrAccountExists = fmt.Errorf("%w: account already exists", apperr.ErrConfli
 
 // Store is the wallet's data access layer, often called a repository. It wraps the sqlc queries, and owns database transactions.
 type Store struct {
-	pool *pgxpool.Pool
-	q    *walletdb.Queries
-	tx   pgx.Tx //set by WithTx
+	pool    *pgxpool.Pool
+	reports *pgxpool.Pool // long reads: statements, trial balances, reconciliations
+	q       *walletdb.Queries
+	tx      pgx.Tx // set by WithTx
 }
 
 func (s *Store) WithTx(tx pgx.Tx) *Store {
 	return &Store{
-		pool: s.pool,
-		q:    s.q.WithTx(tx),
-		tx:   tx,
+		pool:    s.pool,
+		reports: s.reports,
+		q:       s.q.WithTx(tx),
+		tx:      tx,
 	}
 }
 
 // NewStore returns a new Store that uses the given connection pool.
 func NewStore(pool *pgxpool.Pool) *Store {
 	return &Store{
-		pool: pool,
-		q:    walletdb.New(pool),
+		pool:    pool,
+		reports: pool,
+		q:       walletdb.New(pool),
 	}
+}
+
+// long reads, get their own pool
+func (s *Store) ReportsOn(pool *pgxpool.Pool) *Store {
+	s.reports = pool
+	return s
 }
 
 // CreateAccount opens a new account. OwnerID is nil for system accounts.

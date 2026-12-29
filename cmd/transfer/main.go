@@ -99,6 +99,7 @@ func main() {
 	}
 	logger.Info("connected to postgres", "max_conns", pool.Config().MaxConns)
 	outbox.RegisterMetrics(pool)
+	postgres.RegisterMetrics("main", pool)
 
 	nc, err := natsx.Connect(cfg.NATSURL, "transfer", logger)
 	if err != nil {

@@ -105,6 +105,14 @@ func main() {
 	logger.Info("connected to postgres", "max_conns", pool.Config().MaxConns)
 	outbox.RegisterMetrics(pool)
 	wallet.RegisterMetrics(pool)
+	postgres.RegisterMetrics("main", pool)
+
+	reports, err := postgres.NewPool(context.Background(), cfg.DatabaseURL, int32(cfg.DBReportConns))
+	if err != nil {
+		logger.Error("connect to postgres", "err", err)
+		os.Exit(1)
+	}
+	postgres.RegisterMetrics("reports", reports)
 
 	rdb, err := redis.NewClient(cfg.RedisURL)
 	if err != nil {
@@ -167,7 +175,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	store := wallet.NewStore(pool)
+	store := wallet.NewStore(pool).ReportsOn(reports)
 	svc := wallet.NewService(store).WithFX(wallet.FX{
 		Rates:    rates,
 		QuoteTTL: cfg.FXQuoteTTL,
@@ -319,6 +327,7 @@ func main() {
 	// Close the connections last: requests that were still finishing needed it
 	nc.Close()
 	pool.Close()
+	reports.Close()
 	rdb.Close()
 	logger.Info("nats, database pool and redis client closed")
 	// Last, the spans still waiting in the batch, from everything that stopped.
