@@ -1,6 +1,6 @@
 # Kubernetes
 
-Compose runs the stack on one machine, for development and CI. Kubernetes runs it across many: replicas, rolling updates, self-healing, and Secrets. Here it runs on this machine, in kind, to practise what production needs before it gets there.
+Compose runs the stack on one machine. Kubernetes runs it across many, with replicas, rolling updates, self-healing and Secrets. Here it runs locally in kind, to practise for production.
 
 ## From nothing
 
@@ -23,23 +23,21 @@ flowchart TD
     kind --> ns --> sec --> cm --> infra --> helm
 ```
 
-1. **`make keys`**: auth's Ed25519 key pair, in `secrets/`. Auth signs users' tokens with the private key; the other services check them with the public one. Once per machine: a new key would sign everyone out.
-2. **`make certs`**: our development CA, and an mTLS certificate for each service, in `secrets/tls/<svc>/`. A service's certificate is its identity to the others.
-3. **`kind create cluster --config deploy/kind/kind-config.yaml`**: the cluster, as three Docker containers: a control plane, two workers, and the gateway's NodePort on `127.0.0.1:8080`.
-4. **`kubectl create namespace payments`**, then **`kubectl config set-context --current --namespace payments`**: a folder in the cluster for everything of ours, and the default for every `kubectl` after.
-5. **`make k8s-secrets`**: copies steps 1 and 2's files, and the database URLs, into 13 Secrets. Pods mount them; the cluster no longer needs `secrets/`. Run it again after new keys or certificates.
-6. **`kubectl create configmap postgres-init --from-file=deploy/postgres`**: copies the SQL scripts into the cluster. Postgres runs them on its first start, creating the roles and databases the URLs in step 5 log in as. Before step 7, or Postgres waits for it.
-7. **`kubectl apply -f deploy/kind/infra.yaml`**: Postgres, Redis, NATS and Mailpit, each behind a Service, so `postgres:5432` and the rest resolve.
-8. **`make images deploy`**: builds our six images, loads them into kind's nodes, and installs the chart: Deployments, Services, ConfigMaps, disruption budgets, with Secrets mounted and migrations run first. Needs everything before it. See [Building and deploying](#building-and-deploying).
+1. **`make keys`**: auth's Ed25519 key pair. Auth signs tokens with the private key; the others check them with the public one. Once per machine: a new key signs everyone out.
+2. **`make certs`**: a development CA and an mTLS certificate per service, each service's identity to the others.
+3. **`kind create cluster --config deploy/kind/kind-config.yaml`**: three Docker containers (a control plane, two workers), with `127.0.0.1:8080` mapped to the gateway's NodePort.
+4. **`kubectl create namespace payments`**, then **`kubectl config set-context --current --namespace payments`**: a folder for everything of ours, made the default.
+5. **`make k8s-secrets`**: copies steps 1 and 2's files, and the database URLs, into Secrets.
+6. **`kubectl create configmap postgres-init --from-file=deploy/postgres`**: the SQL that creates the roles and databases step 5's URLs use. Before step 7, or Postgres waits for it.
+7. **`kubectl apply -f deploy/kind/infra.yaml`**: Postgres, Redis, NATS and Mailpit, each behind a Service.
+8. **`make images deploy`**: builds our images, loads them into kind, and installs the chart.
 
 ## The cluster
 
-`deploy/kind/kind-config.yaml` makes three nodes, each a Docker container:
-
 | Node | Runs |
 | --- | --- |
-| `payments-control-plane` | Kubernetes itself: the API server `kubectl` talks to, etcd where the cluster's state is kept, the scheduler, the controllers |
-| `payments-worker`, `payments-worker2` | our pods. Two, so a service's replicas land on different nodes, and one node can go away |
+| `payments-control-plane` | Kubernetes itself: the API server `kubectl` talks to, etcd where state is kept, the scheduler, the controllers |
+| `payments-worker`, `payments-worker2` | our pods; two, so replicas land on different nodes |
 
 ```mermaid
 sequenceDiagram
@@ -59,13 +57,11 @@ sequenceDiagram
     Note over C,K: if a pod dies, the controller sees 1 of 2, and it starts again from "create"
 ```
 
-Nobody tells a worker what to do. You `kubectl apply` what you want; the API server stores it; controllers create pods for it; the scheduler picks a node for each; that node's kubelet sees a pod assigned to it, and starts it. Each keeps comparing what was asked for with what runs, and fixes the difference: a pod that dies is replaced.
-
-A namespace is a folder in the cluster. Everything of ours is in `payments`; `set-context` makes it the default, so `kubectl get pods` means `-n payments`.
+Nobody tells a worker what to do. You store what you want; each component keeps comparing it with what runs, and fixes the difference.
 
 ## Secrets
 
-A Secret holds what must not be in git or an image: keys, certificates, passwords. `make k8s-secrets` creates them from `secrets/` and the development passwords in `deploy/postgres`:
+`make k8s-secrets` creates them from `secrets/` and the development passwords in `deploy/postgres`:
 
 | Secret | Keys | From |
 | --- | --- | --- |
@@ -73,78 +69,109 @@ A Secret holds what must not be in git or an image: keys, certificates, password
 | `auth-private-key` | `private.pem` | `secrets/auth_ed25519.pem` |
 | `auth-public-key` | `public.pem` | `secrets/auth_ed25519.pub.pem` |
 | `<svc>-tls`, for gateway, wallet, auth, transfer, notification | `ca.pem`, `cert.pem`, `key.pem` | `secrets/tls/<svc>/` |
-| `<svc>-db`, for wallet, auth, transfer, notification, webhook | `url` as `<svc>_app`, `owner-url` as `<svc>_owner` | built from the role names in `deploy/postgres/00-roles.sql` |
+| `<svc>-db`, for wallet, auth, transfer, notification, webhook | `url` as `<svc>_app`, `owner-url` as `<svc>_owner` | the roles in `deploy/postgres/00-roles.sql` |
 
-Each line is `kubectl create ... --dry-run=client -o yaml | kubectl apply -f -` (`KUBE_APPLY`): create would fail on a Secret that exists, so it only prints one, and apply creates it the first time and updates it after. Run it again after new keys or certificates.
+Each is `kubectl create ... --dry-run=client -o yaml | kubectl apply -f -`, so running it again updates them. The values are copied into etcd, base64, not encrypted: whoever may read Secrets may read them.
 
-The values are copied into the Secret, in etcd: after that, the cluster doesn't need `secrets/`. They're base64, not encrypted: anyone who may read Secrets may read them.
-
-In production, none of this comes from a laptop. The values are generated by the platform and kept in a secrets manager; External Secrets Operator creates the Kubernetes Secrets from them, and cert-manager issues and renews the certificates. The Secrets keep the same names, so the chart doesn't change.
+In production nothing comes from a laptop: External Secrets Operator creates the Secrets from a secrets manager, and cert-manager issues the certificates. The names stay the same, so the chart doesn't change.
 
 ## Infrastructure
 
-`deploy/kind/infra.yaml`: what our services need, one of each. In production, a managed database and charts of their own.
+`deploy/kind/infra.yaml`, one of each; in production, managed services.
 
 | | Runs as | Why |
 | --- | --- | --- |
-| Postgres | StatefulSet, with a 2 Gi disk | its data must survive the pod |
-| NATS | StatefulSet, with a 1 Gi disk | so must the stream |
+| Postgres | StatefulSet, 2 Gi disk | its data must survive the pod |
+| NATS | StatefulSet, 1 Gi disk | so must the stream |
 | Redis | Deployment | a cache and counters: losing them is fine |
 | Mailpit | Deployment | a test inbox |
 
-A **Deployment**'s pods are interchangeable: random names, no disk of their own, any node. A **StatefulSet**'s keep a fixed name, `postgres-0`, and their own disk (`volumeClaimTemplates`), which outlives the pod and comes back with it. Our six services are Deployments: their state is in Postgres and NATS.
+A **Deployment**'s pods are interchangeable: random names, no disk. A **StatefulSet**'s keep a fixed name, `postgres-0`, and a disk that outlives the pod. Our services are Deployments: their state is in Postgres and NATS.
 
-Each has a **Service** in front: a stable name and address for whichever pods match its selector, today. Pods come and go with new IPs; `postgres:5432` always works. A Service sends traffic only to pods passing their readiness probe.
+A **Service** is a fixed name in front of whichever pods match its selector and are ready. Pods get new IPs; `postgres:5432` always works.
 
-Postgres runs `deploy/postgres` from the `postgres-init` ConfigMap, once, when its disk is new: the same roles and databases as in Compose.
+### Who may connect
+
+A **NetworkPolicy** at the end of `infra.yaml`: Postgres, Redis and NATS take connections only from our services' pods.
+
+```yaml
+podSelector:                        # protects: pods labelled app=postgres, redis or nats
+  matchExpressions: [{ key: app, operator: In, values: [postgres, redis, nats] }]
+policyTypes: [Ingress]              # incoming connections only
+ingress:
+  - from:
+      - podSelector:                # allows: the label every pod of the chart has
+          matchLabels: { app.kubernetes.io/part-of: payments }
+```
+
+Once a policy selects a pod, whatever it doesn't allow is denied.
+
+| From | To `postgres:5432` |
+| --- | --- |
+| a wallet pod, or its `migrate` init container | yes |
+| any other pod | no: times out |
+| another namespace, even with the label | no: a bare `podSelector` means this namespace |
+| `kubectl exec postgres-0 -- psql` | yes: via the API server, not the pod network |
+
+A pod broken into elsewhere can't reach the database at all. It's coarse: any of our pods may reach any port of the three. The network plugin enforces it; kind's does, some don't.
+
+```sh
+kubectl run probe --rm -it --image=postgres:18 --restart=Never -- pg_isready -h postgres -t 3   # no response
+```
 
 ## The chart
 
-`deploy/helm/payments`: our six services, rendered from templates and values.
+`deploy/helm/payments`, our six services:
 
 | File | Says |
 | --- | --- |
-| `templates/` | **how** a service runs: the shape of its objects, written once |
-| `values.yaml` | **what** runs, the same everywhere: each service's ports, env, Secrets, replicas, resources |
-| `values-kind.yaml` | **what's different** on this machine: development mode, a NodePort, raised limits |
+| `templates/` | **how** a service runs, written once |
+| `values.yaml` | **what** runs everywhere: ports, env, Secrets, replicas, resources |
+| `values-kind.yaml` | **what's different** here: development mode, a NodePort, raised limits |
 
 ```sh
 helm template payments deploy/helm/payments -f deploy/helm/payments/values-kind.yaml --set image.tag=dev   # print the YAML
-helm install  payments deploy/helm/payments -f deploy/helm/payments/values-kind.yaml --set image.tag=dev   # install it
 ```
 
-`payments` is the release name, `.Release.Name` in templates. Later `-f` files and `--set` win over `values.yaml`, key by key.
+`payments` is the release name, `.Release.Name`. Later `-f` files and `--set` win over `values.yaml`, key by key.
 
 ### Helpers
 
-`templates/_helpers.tpl` renders nothing itself: it defines snippets the other templates `include`, like functions. Each takes one map, built per service in the loop: `dict "root" $ "name" $name "svc" $svc`. `$` is the chart's top level, with `.Values` and `.Release`; inside a `range`, `.` is the current item instead, so it's passed as `root`.
+`_helpers.tpl` defines snippets the templates `include`, like functions. Each takes `dict "root" $ "name" $name "svc" $svc`: inside a `range`, `.` is the current item, so the top level `$` is passed as `root`.
 
 | Snippet | Gives |
 | --- | --- |
-| `payments.selector` | `app.kubernetes.io/name` and `instance`: what finds a service's pods. Selectors, pods and Services must all match |
-| `payments.labels` | the selector's, plus `part-of`, `version` (the image tag) and `managed-by`. Version isn't in the selector: a Deployment's selector can't change |
-| `payments.env` | the shared `env` and the service's own, merged, the service's winning; and `<SVC>_DRAIN_DELAY`. Every value quoted: env values must be strings |
+| `payments.selector` | `app.kubernetes.io/name` and `instance`: what finds a service's pods |
+| `payments.labels` | the selector's, plus `part-of`, `version` and `managed-by`. Version isn't in the selector, which can't change |
+| `payments.env` | the shared and the service's own env merged, quoted: env values are strings |
 
-### ConfigMaps
+### Per service
 
-`templates/configmap.yaml` loops over `services:`, and makes a ConfigMap per service, named after it, from `payments.env`. Each service gets only its own settings and the shared ones. Nothing secret: the database URL comes from a Secret.
+Every template loops over `services:`.
 
-### Deployments
+- **`configmap.yaml`**: its env, nothing secret.
+- **`deployment.yaml`**:
+  - image `payments/<svc>:<tag>`; no tag, no install
+  - migrations first, in an init container, as the owner role; the service runs as the app role
+  - probes: startup, liveness (`/healthz`: restart if stuck), readiness (`/readyz`: traffic only while it can work)
+  - up to 30 s after SIGTERM to drain
+  - requests reserve room on a node; a memory limit, no CPU limit (it would throttle); `GOMEMLIMIT` from the memory limit
+  - non-root, read-only filesystem, no capabilities, no API token
+  - replicas spread over nodes; a hash of the env rolls the pods when it changes
+- **`service.yaml`**:
 
-`templates/deployment.yaml`, a Deployment per service:
+  | Service | Type | For |
+  | --- | --- | --- |
+  | `wallet`, `auth`… | ClusterIP | every port, for the others: `http://wallet:8081` |
+  | `wallet-grpc`, for a `grpc` port | headless (`clusterIP: None`) | its name resolves to every ready pod |
+  | `gateway-public`, for `public:` | NodePort here, LoadBalancer in production | the only way in: port 80 to the gateway |
 
-- **Image** `payments/<svc>:<tag>`; no tag, no install.
-- **Rollout**: one new pod at a time, and an old one goes only once a new one is ready (`maxSurge: 1, maxUnavailable: 0`). A hash of the env in the pod's annotations rolls the pods when the ConfigMap changes.
-- **Migrations**: services with a database run `-migrate` in an init container first, as the owner role (`owner-url`); the service itself runs as the app role (`url`). golang-migrate's lock keeps replicas from migrating twice.
-- **Probes**: startup (up to a minute to start), liveness (`/healthz`: restart a stuck process), readiness (`/readyz`: traffic only while it can do its job).
-- **Shutdown**: up to 30 s after SIGTERM: the drain delay, then in-flight work.
-- **Resources**: requests reserve room on a node; a memory limit kills a pod that crosses it. No CPU limit, which would throttle. `GOMEMLIMIT` is set from the memory limit, so Go's GC works harder before the kernel steps in.
-- **Security**: user 65532, the distroless image's `nonroot`; a read-only filesystem; no capabilities; no Kubernetes API token.
-- **Spread**: replicas on different nodes, where there's room.
+- **`pbd.yaml`**: a PodDisruptionBudget, `maxUnavailable: 1`. Evictions (`kubectl drain`, a node being removed) wait while one pod of the service is already missing. Rollouts, deletes and crashes don't ask it.
+- **`hpa.yaml`**: an autoscaler, for services with `autoscaling:`. See [Autoscaling](#autoscaling).
 
 ### Files from Secrets
 
-A service's `files:` in `values.yaml` maps a folder to a Secret:
+`files:` maps a folder to a Secret:
 
 ```yaml
 transfer:
@@ -154,7 +181,7 @@ transfer:
     TRANSFER_AUTH_PUBLIC_KEY_FILE: /run/secrets/auth/public.pem
 ```
 
-The template turns each entry into two parts of the pod, joined by the folder's name:
+Each entry becomes a volume and a mount, joined by name:
 
 ```yaml
 volumes:                                    # WHAT: the volume tls holds the Secret transfer-tls
@@ -178,115 +205,136 @@ flowchart LR
     mount -- "4 · opened" --> code
 ```
 
-`secretName` must be a Secret's name in the cluster (`kubectl get secrets`); `name` is only a label inside the pod. When the pod starts, the kubelet fetches the Secret, writes each of its keys as a file in a folder in memory on the node, and mounts that folder in the container. In the transfer pod:
-
-```
-/run/secrets/
-├── tls/     ca.pem, cert.pem, key.pem    ← transfer-tls: transfer's own certificate
-└── auth/    public.pem                   ← auth-public-key: to check users' tokens
-```
-
-Every pod has its own filesystem, so every service has its own `/run/secrets/tls`, with its own certificate: the paths are the same, the Secrets aren't. A container can't see another's files, so only pods given `wallet-tls` can be the wallet. The env paths must match the folder names in `files:`.
-
-Files, not env vars, for keys and certificates: the code reads files, one Secret holds several, mounted files update when the Secret does, and env vars leak more easily.
-
-### Services
-
-`templates/service.yaml` makes, from the same loop:
-
-| Service | Type | For |
-| --- | --- | --- |
-| one per service, named after it: `wallet`, `auth`… | ClusterIP | every port of it, for the others: `http://wallet:8081`, `https://auth:9082` |
-| `wallet-grpc`, for any service with a `grpc` port | headless (`clusterIP: None`) | gRPC: its name resolves to every ready pod |
-| `gateway-public`, for any service with `public:` | NodePort here, LoadBalancer in production | the only way in from outside: port 80 to the gateway's `http`, nothing else |
-
-`targetPort` names the container's port, like `http`, never its number. `with $svc.public` renders its block only if `public` is set, with `.` as that map; `with .nodePort` adds the line only when there's one.
-
-A pod is a running copy of a service, with a new IP every time; a Service is the fixed name in front of whichever pods match its selector, ready, right now. The gateway never knows a wallet pod's address.
-
-### Disruption budgets
-
-`templates/pbd.yaml`, a PodDisruptionBudget per service: `maxUnavailable: 1`. Evictions, like `kubectl drain` for a node upgrade or the cluster autoscaler removing a node, ask it first, and wait while a pod of the service is already missing. Replicas say "have two", spreading says "on different nodes", the budget says "don't take both away for maintenance".
-
-It's never asked by a rolling update (the Deployment's strategy), `kubectl delete pod`, scaling down, or a crash. `maxUnavailable` rather than `minAvailable: 1`, which would block every drain of a service with one replica.
+`secretName` is a Secret in the cluster; `name` is only a label inside the pod. Every pod has its own filesystem, so each service's `/run/secrets/tls` holds its own certificate. Files rather than env vars: one Secret holds several, they update with the Secret, and they leak less.
 
 ## Reaching the cluster
 
-Services find each other by Service name, as in Compose: `http://wallet:8081`, `nats://nats:4222`.
+Inside, services use Service names, as in Compose. From this machine, `localhost:8080` reaches `gateway-public`'s NodePort 30080 through `kind-config.yaml`'s port mapping. Stop Compose first: it holds the same port.
 
-From this machine, the gateway's public Service is a **NodePort** in `values-kind.yaml`: port 30080, opened on every node. `kind-config.yaml` maps `127.0.0.1:8080` to it, so `curl localhost:8080` works as with Compose; stop Compose's gateway first, which holds the same port. In production it's a `LoadBalancer`, which the cloud provides.
-
-The gateway and transfer call the wallet over gRPC at `dns:///wallet-grpc:9081`. gRPC keeps one connection for every call, so behind a normal Service it would reach one wallet pod only. `wallet-grpc` is a **headless** Service (`clusterIP: None`), whose name resolves to every ready wallet pod; gRPC connects to each, and `round_robin` in `walletclient` spreads the calls. Both are needed: `wallet:9081` would also answer, every call to one pod; `pick_first`, gRPC's default, would use one address of the many.
+The gateway and transfer call `dns:///wallet-grpc:9081`. gRPC keeps one connection for all its calls, so behind a normal Service every call would reach one pod. The headless Service resolves to every wallet pod, and `round_robin` in `walletclient` spreads calls over them; gRPC's default, `pick_first`, would use only one.
 
 ## Building and deploying
 
 ```sh
-make images            # docker build each service, at TAG, and kind load the images into the nodes
-make deploy            # helm upgrade --install, at TAG, and wait until every pod is ready
+make images            # docker build each service at TAG, then kind load the images onto the nodes
+make deploy            # helm upgrade --install at TAG, waiting until every pod is ready
 make images deploy TAG=v2
 ```
 
-- **`TAG`** is the commit, from `git describe --always --dirty`, unless you set it: an image's tag says what's in it, never `latest`.
-- **One Dockerfile**: `--build-arg SERVICE` picks the program, `VERSION` is stamped into it. Images are `payments/<svc>:<tag>`, the name the Deployment template builds.
-- **`kind load`** copies the images from this machine's Docker into each node: there's no registry, so `pullPolicy: IfNotPresent`.
-- **`upgrade --install`** installs the first time and upgrades after. **`--wait --timeout 5m`** returns only when every Deployment has rolled out; a pod that never gets ready holds it, and fails it after five minutes.
+- **`TAG`** defaults to `git describe --always --dirty`: a tag says what's in an image, never `latest`. A `-dirty` tag stays the same across uncommitted edits, so nothing rolls: commit, or `kubectl rollout restart deployment/<svc>`.
+- **`kind load`** copies images onto the nodes; there's no registry.
+- **`upgrade --install`** installs the first time, upgrades after.
+- **`--wait`** returns when every rollout is done, or fails after 5 minutes. Without it, Helm says "deployed" even if no pod will ever start.
 
-CI builds the same images, but only from main, after every test, pushed to GHCR. These are for the code on this disk: uncommitted, a branch, offline, in a minute.
+CI builds the same images, only from main and after every test, and pushes them to GHCR. These are for the code on this disk.
 
-A `-dirty` tag hides changes: built twice with uncommitted edits, it's the same tag, the pod template doesn't change, and nothing rolls. Commit first, or `kubectl rollout restart deployment/<svc>`.
+`make images` doesn't change what runs: until `make deploy`, `make loadtest` tests the old version.
 
-## Rollouts and self-healing
+## Rollouts
 
-A new version, or a changed env, rolls one pod at a time (`maxSurge: 1, maxUnavailable: 0`):
+A new version, or a changed env, rolls one pod at a time (`maxSurge: 1`: at most one pod extra; `maxUnavailable: 0`: never one fewer ready):
 
 ```
 v1 ✓  v1 ✓
-v1 ✓  v1 ✓  v2 …     a new pod first; its init container migrates, then it must pass /readyz
-v1 ✓  v1 ⨯  v2 ✓     only then does an old one go: SIGTERM, the drain delay, in-flight work, out
+v1 ✓  v1 ✓  v2 …     a new pod first: it migrates, then must pass /readyz
+v1 ✓  v1 ⨯  v2 ✓     only then does an old one go: SIGTERM, drain, out
 v1 ✓  v2 ✓  v2 …
 v2 ✓  v2 ✓
 ```
 
-A v2 pod that never gets ready stops the rollout there, with the v1 pods still serving. For a while both versions run: migrations must work for the old one too (add, then stop using, then drop, in three releases), and so must gRPC messages, APIs and events between them. `helm rollback payments` goes back to the last release's images and env, not its migrations.
+A new pod that never gets ready stops the rollout, with the old ones serving. `GATEWAY_IP_LIMIT=0`, which the gateway rejects, did that: one pod in `CrashLoopBackOff`, nothing down.
 
-A pod that goes away is replaced at once. Deleting a wallet pod:
+| Strategy | How | For |
+| --- | --- | --- |
+| **Rolling**, ours | a few new pods at a time | almost everything |
+| **Recreate** | all old pods stop, then new ones start: downtime | versions that can't run together |
+| **Blue/green** | a whole new set, then the Service switches | instant switch back; twice the pods meanwhile |
+| **Canary** | a small share of traffic first, more as it proves itself | risky changes; needs Argo Rollouts or Flagger |
+
+### Two versions at once
+
+During a rollout, v1 and v2 share the database, the streams and each other, so every change must work for both. A breaking change is split over releases, **expand/contract**. Renaming a column:
+
+1. add `amount_cents`; write both, read `amount`
+2. backfill; read `amount_cents`
+3. stop writing `amount`
+4. drop it
+
+| Where | Safe | Breaks the other version |
+| --- | --- | --- |
+| migrations, which run while v1 serves | add a column, table, index | rename or drop a column, `NOT NULL` without a default |
+| gRPC | add a field | renumber, retype or reuse one; `buf breaking` catches these |
+| NATS events, which wait in the stream | add a field, tolerate missing ones | rename or remove one |
+| the public API | add fields | remove or rename: add `/v2` instead |
+
+### Revisions
+
+Every install, upgrade and rollback is a numbered revision:
+
+```sh
+helm history payments                    # revisions, and which is deployed
+helm get values payments --revision 3    # what one was installed with
+helm rollback payments 2                 # a new revision, 4, with 2's templates and values
+```
+
+A rollback restores images and env, not the database. A failed release keeps its name, so `helm install` refuses (`cannot reuse a name`); `helm upgrade --install` works. Don't Ctrl-C a `--wait`: the release can be left `pending-install`, blocking later commands.
+
+### Self-healing
 
 ```
 kubectl delete pod wallet-…-tdsx6 --wait=false
-wallet-…-gmc95   0/1   Running       a replacement, before the old one is gone: starting, no traffic yet
-wallet-…-tdsx6   1/1   Terminating   draining: still serving what's on its way
+wallet-…-gmc95   0/1   Running       its replacement, started at once
+wallet-…-tdsx6   1/1   Terminating   still draining
 wallet-…-vfzpr   1/1   Running       untouched
-… ten seconds later: gmc95 1/1, tdsx6 gone
 ```
 
-The Deployment counts only pods not marked for deletion, so it starts the new one straight away, and the two overlap. A StatefulSet waits instead: the new `postgres-0` has the same name and disk as the old, and two can't run at once.
+A Deployment counts only pods not being deleted, so the replacement and the old pod overlap. A StatefulSet waits: the new `postgres-0` needs the old one's name and disk.
+
+## Autoscaling
+
+The wallet's autoscaler: `{min: 2, max: 4, cpu: 70}`. It needs metrics-server:
+
+```sh
+helm repo add metrics-server https://kubernetes-sigs.github.io/metrics-server/
+helm upgrade --install metrics-server metrics-server/metrics-server -n kube-system \
+  --set 'args={--kubelet-insecure-tls}' --wait     # kind's self-signed kubelets; never in production
+kubectl top pods
+kubectl get hpa                                    # cpu: 78%/70%   2   4   4
+```
+
+**CPU is in millicores**: `1000m` is one core, so the wallet's request, `50m`, is 0.05 of one. The autoscaler counts the request as 100%: a pod using 35m is at 70%, one using 60m at 120% (with no CPU limit, a pod may use more than it requested).
+
+**Every 15 seconds:**
+
+```
+desired = ceil( replicas now × average usage / target )
+```
+
+`replicas × average` is the total work: 4 pods at 78% is 312% of one pod. Divided by 70%, that's 4.46 pods, so 5, capped at 4. The same work on 3 pods is 104% each, and gives the same answer, so it jumps straight to the right size: from 2 pods at over 105%, to 4.
+
+- Within 10% of the target, nothing changes.
+- Up fast: at most double, or 4 more, per 15 seconds.
+- Down slowly: the highest answer of the last 5 minutes.
+
+The autoscaler sets the Deployment's `replicas`; `replicas: 2` is only the start. But `deployment.yaml` renders `replicas` on every upgrade, which puts the wallet back to 2 until the autoscaler raises it again. Leaving it out for autoscaled services would avoid that.
+
+**More servers:** this adds pods, not machines. When nodes are full by requests, new pods stay `Pending` and a node autoscaler (Cluster Autoscaler, or Karpenter on AWS) adds a server, in a minute or three. Empty nodes are drained and removed, respecting the disruption budgets. kind's nodes are fixed: this needs a cloud cluster.
 
 ## Checking it
 
 ```sh
-kubectl get pods -o wide                       # every pod Running, 1/1, and on which node
-kubectl get deploy                             # 2/2 each
+kubectl get pods -o wide                       # Running, 1/1, and on which node
 helm status payments                           # deployed
-curl localhost:8080/healthz                    # the gateway, through the NodePort
-```
-
-When something's wrong:
-
-```sh
 kubectl describe pod <pod>                     # Events at the bottom: a missing Secret, an image, a probe
-kubectl logs deploy/<svc>                      # one of its pods; --previous for the run that crashed
+kubectl logs deploy/<svc> --previous           # the run that crashed
 kubectl logs deploy/<svc> -c migrate           # its migrations
-kubectl get events --sort-by=.lastTimestamp
 ```
 
 What went wrong here once:
 
-- **`make deploy` waits, and nothing happens**: a pod isn't getting ready. `kubectl get pods` shows which, and its logs say why. Notification was crash-looping on `nats://localhost:4222`: `NOTIFICATION_NATS_URL` was missing from `values.yaml`, so it took its default. In a pod, localhost is the pod.
-- **`localhost:8080` hangs up**: kind sets port mappings only when it creates a cluster, so a cluster made before `kind-config.yaml` said 30080 still sends 8080 elsewhere. `docker ps` shows the mapping. Recreate the cluster, or meanwhile `kubectl port-forward svc/gateway-public 8090:80`.
-- **`kubectl get pods -w` prints nothing**: `-w` watches until you stop it, and nothing matched yet.
+- **`make deploy` waits forever, or a new pod crash-loops**: its config is wrong, and `kubectl logs` says how. Notification used `nats://localhost:4222` because `NOTIFICATION_NATS_URL` was missing, and in a pod, localhost is the pod. metrics-server panicked on a misspelt flag.
+- **`localhost:8080` hangs up**: kind sets port mappings only when it creates a cluster, and `docker ps` shows the old one. Recreate the cluster, or `kubectl port-forward svc/gateway-public 8090:80`.
 
 ## Still to do
 
-- Autoscaling: a HorizontalPodAutoscaler by CPU, which needs metrics-server in the cluster.
-- A NetworkPolicy, so Postgres, Redis and NATS take connections only from our services' pods.
-- Traces: there's no Jaeger in the cluster, so `OTEL_EXPORTER_OTLP_ENDPOINT` isn't set, and tracing is off.
+- Traces: there's no Jaeger in the cluster, so tracing is off.

@@ -139,3 +139,19 @@ metadata:
 spec:
   selector: { app: mailpit }
   ports: [{ name: smtp, port: 1025 }, { name: web, port: 8025 }]
+---
+# Postgres, Redis and NATS take connections only from our services' pods:
+# anything else in the cluster is turned away by the network itself.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: infra
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: app, operator: In, values: [postgres, redis, nats] }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/part-of: payments }

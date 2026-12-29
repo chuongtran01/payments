@@ -38,6 +38,7 @@ services:
 
   wallet:
     replicas: 2
+    autoscaling: { min: 2, max: 4, cpu: 70 }
     ports: { http: 8081, grpc: 9081, internal: 9091 }
     database: wallet-db
     files: { tls: wallet-tls, auth: auth-public-key }

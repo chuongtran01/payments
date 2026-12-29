@@ -31,10 +31,11 @@ Each service owns its own Postgres database (`wallet`, `auth`, `transfer`, `noti
 - **Reconciliation**: every night the wallet checks its ledger's invariants, in one snapshot: debits equal credits overall and in each transaction, no wallet overdrawn, the holds account matching the open holds, the outbox keeping up. Findings go to `job_runs`, the log, and a Grafana panel that turns red; `make reconciliation` lists them.
 - **Statements**: a wallet's entries for a period stream out as CSV, a page at a time from one snapshot, with a running balance. An error after the first bytes drops the connection, so a statement is never silently short. Text that would run as a spreadsheet formula is escaped. Finance gets a trial balance per currency, on an internal route.
 - **Observability**: OpenTelemetry traces across HTTP, gRPC, Postgres, the outbox and NATS (Jaeger); Prometheus metrics; a provisioned Grafana dashboard; JSON logs carrying each trace's ID. See [docs/observability.md](docs/observability.md).
+- **Kubernetes**: a Helm chart runs each service as two replicas on different nodes, rolled one pod at a time, migrated first by an init container, with keys and certificates mounted from Secrets. gRPC to the wallet balances over every pod through a headless Service; the wallet autoscales on CPU; only our pods may reach Postgres, Redis and NATS. It runs locally in kind. See [docs/kubernetes.md](docs/kubernetes.md).
 
 ## Stack
 
-Go · PostgreSQL · Redis · NATS JetStream · gRPC/protobuf (buf) · sqlc · golang-migrate · OpenTelemetry · Prometheus · Grafana · Jaeger · Mailpit
+Go · PostgreSQL · Redis · NATS JetStream · gRPC/protobuf (buf) · sqlc · golang-migrate · OpenTelemetry · Prometheus · Grafana · Jaeger · Mailpit · Kubernetes (kind) · Helm
 
 ## Getting started
 
@@ -67,7 +68,9 @@ make run-webhook
 make run-gateway
 ```
 
-Not both at once: they want the same ports. The Postgres init script creates the databases only with a new volume; on an older one, `docker exec payments-postgres psql -U payments -c 'CREATE DATABASE webhook'`.
+Or on Kubernetes, in a local kind cluster: the steps are in [docs/kubernetes.md](docs/kubernetes.md#from-nothing), ending in `make images deploy`.
+
+Only one of these at once: they want the same ports. The Postgres init script creates the databases only with a new volume; on an older one, `docker exec payments-postgres psql -U payments -c 'CREATE DATABASE webhook'`.
 
 Then send the requests in [api/gateway.http](api/gateway.http), [api/transfer.http](api/transfer.http) or [api/reports.http](api/reports.http) in order (register, log in, open a wallet, deposit, pay someone), or run `scripts/traffic.sh` for steady load.
 
@@ -145,7 +148,7 @@ internal/       service code; internal/platform holds shared pieces (outbox, ide
 proto/, gen/    wallet gRPC contract and generated code
 db/<service>/   migrations and sqlc queries
 loadtest/       k6 scripts
-deploy/         Postgres init, Prometheus and Grafana config
+deploy/         Postgres init, Prometheus and Grafana config; kind cluster and infrastructure; Helm chart
 api/            .http requests to send from your editor
 docs/           design notes
 .github/        CI
