@@ -46,6 +46,10 @@ func NewFanOut(q *webhookdb.Queries, wake func(), logger *slog.Logger) *FanOut {
 }
 
 func (f *FanOut) Consume(ctx context.Context, js jetstream.JetStream) (jetstream.ConsumeContext, error) {
+	if err := natsx.WaitForStream(ctx, js, transferevents.Stream); err != nil {
+		return nil, err
+	}
+
 	consumer, err := js.CreateOrUpdateConsumer(ctx, transferevents.Stream, jetstream.ConsumerConfig{
 		Durable:        "webhook",
 		Description:    "turns transfer evetns into webhook deliveries",
