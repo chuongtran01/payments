@@ -30,7 +30,7 @@ Each service owns its own Postgres database (`wallet`, `auth`, `transfer`, `noti
 - **Scheduled jobs**: replicas campaign for a Postgres advisory lock; the leader runs the jobs, and `UNIQUE (job, slot)` in `job_runs` makes each slot run once. See [docs/scheduled-jobs.md](docs/scheduled-jobs.md).
 - **Reconciliation**: every night the wallet checks its ledger's invariants, in one snapshot: debits equal credits overall and in each transaction, no wallet overdrawn, the holds account matching the open holds, the outbox keeping up. Findings go to `job_runs`, the log, and a Grafana panel that turns red; `make reconciliation` lists them.
 - **Statements**: a wallet's entries for a period stream out as CSV, a page at a time from one snapshot, with a running balance. An error after the first bytes drops the connection, so a statement is never silently short. Text that would run as a spreadsheet formula is escaped. Finance gets a trial balance per currency, on an internal route.
-- **Observability**: OpenTelemetry traces across HTTP, gRPC, Postgres, the outbox and NATS (Jaeger); Prometheus metrics; a provisioned Grafana dashboard.
+- **Observability**: OpenTelemetry traces across HTTP, gRPC, Postgres, the outbox and NATS (Jaeger); Prometheus metrics; a provisioned Grafana dashboard; JSON logs carrying each trace's ID. See [docs/observability.md](docs/observability.md).
 
 ## Stack
 
