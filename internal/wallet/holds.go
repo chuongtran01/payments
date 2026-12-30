@@ -160,7 +160,15 @@ func (s *Store) SettleHold(ctx context.Context, id uuid.UUID, to *Account) (Hold
 		// a release always works, even into a frozen wallet
 		dst := src
 		if to != nil {
-			dst = *to
+			// Lock the receiver, then read it again: to was read before this
+			// transaction, and the wallet may have been frozen since. Once it's
+			// locked, a freeze waits for the payment to commit.
+			if _, err := q.LockAccount(ctx, to.ID); err != nil {
+				return fmt.Errorf("lock account %s: %w", to.ID, err)
+			}
+			if dst, err = q.GetAccount(ctx, to.ID); err != nil {
+				return fmt.Errorf("get account %s: %w", to.ID, err)
+			}
 
 			switch {
 			case dst.Currency != h.Currency:

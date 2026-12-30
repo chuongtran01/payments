@@ -328,3 +328,28 @@ func TestCaptureEventCommitsWithTheMoney(t *testing.T) {
 		t.Errorf("transfer event = %+v, want $3 from alice to bob", tr)
 	}
 }
+
+func TestCaptureSeesAFreeze(t *testing.T) {
+	t.Parallel()
+	pool := newPool(t)
+	s := wallet.NewStore(pool)
+	svc := wallet.NewService(s)
+	alice, bob := newWallet(t, svc, 1000), newWallet(t, svc, 0)
+	id := uuid.New()
+	if _, err := svc.Hold(t.Context(), id, alice, usd(300)); err != nil {
+		t.Fatalf("hold: %v", err)
+	}
+	// Capture reads the receiver before its transaction: here, bob is read,
+	// then frozen, then paid with what was read.
+	read, err := svc.Wallet(t.Context(), bob)
+	if err != nil {
+		t.Fatalf("wallet: %v", err)
+	}
+	freeze(t, pool, bob)
+	if _, err := s.SettleHold(t.Context(), id, &read); !errors.Is(err, wallet.ErrWalletFrozen) {
+		t.Errorf("capture into a wallet frozen since it was read: err = %v, want %v", err, wallet.ErrWalletFrozen)
+	}
+	if got := balance(t, s, bob); got != 0 {
+		t.Errorf("bob's balance = %d, want 0: frozen, so not paid", got)
+	}
+}

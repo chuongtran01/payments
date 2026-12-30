@@ -24,5 +24,3 @@ first.
 - `HoldService` takes `owner_id` from the request. Only the transfer service
   may call it now (mTLS), so it's trusted, but the wallet could check the owner
   itself.
-- Capture reads `Frozen` without locking the receiver (`SettleHold`,
-  `internal/wallet/holds.go`): a wallet frozen meanwhile can still be paid.
