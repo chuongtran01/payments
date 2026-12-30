@@ -26,5 +26,3 @@ first.
   itself.
 - Capture reads `Frozen` without locking the receiver (`SettleHold`,
   `internal/wallet/holds.go`): a wallet frozen meanwhile can still be paid.
-- `GET /internal/users/{id}` on the auth service: a malformed ID returns the
-  raw parse error, a 500, not a 400 or 404.

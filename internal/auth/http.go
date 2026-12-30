@@ -142,7 +142,7 @@ func writeTokens(w http.ResponseWriter, r *http.Request, t Tokens) {
 func (h *Handler) user(w http.ResponseWriter, r *http.Request) error {
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
-		return err
+		return ErrUserNotFound // no user has an ID that isn't one
 	}
 	u, err := h.svc.User(r.Context(), id)
 	if err != nil {
