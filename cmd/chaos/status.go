@@ -7,11 +7,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/nats-io/nats.go/jetstream"
 )
 
-// A checker looks at the system from the inside: the wallet's and transfer service's DB
+// A checker looks at the system from the inside: the wallet's and transfer service's DB, and NATS
 type checker struct {
 	wallet, transfer *pgxpool.Pool
+	js               jetstream.JetStream
 }
 
 // A status is where things stand right now: our transfers, by state, and the events still waiting in an outbox
