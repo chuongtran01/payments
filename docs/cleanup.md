@@ -15,11 +15,11 @@ step history.
 |---|---|
 | `Store.Transfer` (locks both wallets, one ledger transaction, outbox event) | `internal/wallet/transfer.go` |
 | `Service.Transfer` and the `Transfer` result type | `internal/wallet/service.go` (~150-210) |
-| `GRPCServer.Transfer` | `internal/wallet/grpc.go` (~105) |
+| `GRPCServer.Transfer` | `internal/wallet/grpc.go` (~106) |
 | `Transfer` RPC, `TransferRequest`, `TransferResponse` | `proto/wallet/v1/wallet.proto`, then `make generate` |
-| `Transfer` entry in the retry policy | `internal/wallet/walletclient/client.go` (~35, and the comment above it) |
+| `Transfer` entry in the retry policy | `internal/wallet/walletclient/client.go` (~36, and the comment above it) |
 | Wallet HTTP transfer route | `internal/wallet/http.go` (~91) |
-| Leftover `Transfer` doc comment on `Deposit` | `proto/wallet/v1/wallet.proto` (~35) |
+| Leftover `Transfer` doc comment on `Deposit` | `proto/wallet/v1/wallet.proto` (~38) |
 
 Notes:
 - Removing the RPC makes `buf breaking` fail. That is expected here.
@@ -53,6 +53,10 @@ reconciliation's `holds_account` check compares the `holds` account with the
 - Insufficient funds; capture into a frozen or other-currency wallet.
 - Capture vs release racing on the same hold.
 
+## 4. Unused settings
+
+- `WalletAddr` in notification and webhook (`cmd/notification/config.go`, `cmd/webhook/config.go`): read, never used. `NOTIFICATION_WALLET_ADDR` is also set in `docker-compose.yml`.
+
 ## Not removable, but worth fixing at the same time
 
 - `000005_holds` up migration: add `ON CONFLICT DO NOTHING` on the `holds`
@@ -64,3 +68,5 @@ reconciliation's `holds_account` check compares the `holds` account with the
   `internal/wallet/holds.go`): a wallet frozen meanwhile can still be paid.
 - `GET /internal/users/{id}` on the auth service: a malformed ID returns the
   raw parse error, a 500, not a 400 or 404.
+- The chart renders `replicas` for the wallet, which has an autoscaler (`deploy/helm/payments/templates/deployment.yaml`): every `helm upgrade` puts it back to 2 until the autoscaler raises it again. Leave `replicas` out when `autoscaling` is set.
+- Typos: "evetns" in the webhook consumer's description (`internal/webhook/fanout.go`, stored in NATS), "transfeer" in `proto/wallet/v1/wallet.proto` (then `make generate`), and "tranfer's", "transfeer", "breeaks" in `cmd/chaos`.
