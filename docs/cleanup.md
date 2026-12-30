@@ -28,4 +28,3 @@ first.
   `internal/wallet/holds.go`): a wallet frozen meanwhile can still be paid.
 - `GET /internal/users/{id}` on the auth service: a malformed ID returns the
   raw parse error, a 500, not a 400 or 404.
-- The chart renders `replicas` for the wallet, which has an autoscaler (`deploy/helm/payments/templates/deployment.yaml`): every `helm upgrade` puts it back to 2 until the autoscaler raises it again. Leave `replicas` out when `autoscaling` is set.

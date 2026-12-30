@@ -316,7 +316,7 @@ desired = ceil( replicas now × average usage / target )
 - Up fast: at most double, or 4 more, per 15 seconds.
 - Down slowly: the highest answer of the last 5 minutes.
 
-The autoscaler sets the Deployment's `replicas`; `replicas: 2` is only the start. But `deployment.yaml` renders `replicas` on every upgrade, which puts the wallet back to 2 until the autoscaler raises it again. Leaving it out for autoscaled services would avoid that.
+The autoscaler sets the Deployment's `replicas`, so `deployment.yaml` leaves `replicas` out for a service with `autoscaling`. Otherwise every `helm upgrade` would put the wallet back to 2 until the autoscaler raised it again.
 
 **More servers:** this adds pods, not machines. When nodes are full by requests, new pods stay `Pending` and a node autoscaler (Cluster Autoscaler, or Karpenter on AWS) adds a server, in a minute or three. Empty nodes are drained and removed, respecting the disruption budgets. kind's nodes are fixed: this needs a cloud cluster.
 
