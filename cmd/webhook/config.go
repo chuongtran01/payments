@@ -19,7 +19,6 @@ type Config struct {
 	LogLevel        slog.Level
 	LogFormat       string
 	DatabaseURL     string
-	WalletAddr      string
 	DBMaxConns      int
 	NATSURL         string
 	PublicKeyFile   string
@@ -36,7 +35,6 @@ func loadConfig(env *config.Env) (Config, error) {
 		DrainDelay:      env.Duration("WEBHOOK_DRAIN_DELAY", 0),
 		LogLevel:        config.Parse(env, "LOG_LEVEL", slog.LevelInfo, logging.ParseLevel),
 		DatabaseURL:     env.Required("WEBHOOK_DATABASE_URL"),
-		WalletAddr:      env.String("WEBHOOK_WALLET_ADDR", "dns:///localhost:9081"),
 		DBMaxConns:      env.Int("WEBHOOK_DB_MAX_CONNS", 10),
 		NATSURL:         env.String("WEBHOOK_NATS_URL", "nats://localhost:4222"),
 		PublicKeyFile:   env.Required("WEBHOOK_AUTH_PUBLIC_KEY_FILE"),

@@ -17,7 +17,6 @@ type Config struct {
 	LogLevel        slog.Level
 	LogFormat       string
 	DatabaseURL     string
-	WalletAddr      string
 	DBMaxConns      int
 	NATSURL         string
 	AuthURL         string
@@ -35,7 +34,6 @@ func loadConfig(env *config.Env) (Config, error) {
 		DrainDelay:      env.Duration("NOTIFICATION_DRAIN_DELAY", 0),
 		LogLevel:        config.Parse(env, "LOG_LEVEL", slog.LevelInfo, logging.ParseLevel),
 		DatabaseURL:     env.Required("NOTIFICATION_DATABASE_URL"),
-		WalletAddr:      env.String("NOTIFICATION_WALLET_ADDR", "dns:///localhost:9081"),
 		DBMaxConns:      env.Int("NOTIFICATION_DB_MAX_CONNS", 10),
 		NATSURL:         env.String("NOTIFICATION_NATS_URL", "nats://localhost:4222"),
 		AuthURL:         env.String("NOTIFICATION_AUTH_URL", "https://auth:9082"),

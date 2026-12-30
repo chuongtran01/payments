@@ -206,7 +206,6 @@ services:
       NOTIFICATION_NATS_URL: nats://nats:4222
       NOTIFICATION_AUTH_URL: https://auth:9082
       NOTIFICATION_SMTP_ADDR: mailpit:1025
-      NOTIFICATION_WALLET_ADDR: dns:///wallet:9081
       NOTIFICATION_TLS_DIR: /run/secrets/notification_tls
     secrets: [ notification_tls ]
     ports: [ "8084:8084" ]

@@ -17,10 +17,6 @@ here, and can go, with its cases in `http_test.go`:
 Check nothing else (scripts, `api/*.http`) calls those on the wallet's port
 first.
 
-## 2. Unused settings
-
-- `WalletAddr` in notification and webhook (`cmd/notification/config.go`, `cmd/webhook/config.go`): read, never used. `NOTIFICATION_WALLET_ADDR` is also set in `docker-compose.yml`.
-
 ## Not removable, but worth fixing at the same time
 
 - `000005_holds` up migration: add `ON CONFLICT DO NOTHING` on the `holds`
