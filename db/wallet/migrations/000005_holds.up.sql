@@ -23,7 +23,9 @@ INSERT INTO accounts (kind, name, currency, normal_balance) VALUES
     ('system', 'holds', 'EUR', 'credit'),
     ('system', 'holds', 'GBP', 'credit'),
     ('system', 'holds', 'JPY', 'credit'),
-    ('system', 'holds', 'USD', 'credit');
+    ('system', 'holds', 'USD', 'credit')
+-- down keeps them, so up again finds them already there
+ON CONFLICT (name, currency) WHERE kind = 'system' DO NOTHING;
 -- A frozen wallet can't send or receive money.
 ALTER TABLE accounts ADD COLUMN frozen boolean NOT NULL DEFAULT false; 
 
