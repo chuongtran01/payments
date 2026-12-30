@@ -138,6 +138,8 @@ make reconciliation          # what the last ledger reconciliation found
 
 CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on every pull request and push to main: `go vet`, staticcheck and buf lint (with breaking-change checks on pull requests), the unit and race tests, and the load test against the whole stack in Compose. Only then does it build each service's image, and push it to GHCR from main. More in [docs/build-and-ci.md](docs/build-and-ci.md).
 
+`make chaos-up`, then `go run ./cmd/chaos -faults chaos/gameday.sh`, runs a game day: transfers while services crash, NATS stops and the network to the wallet slows and breaks, then checks that every cent is where it should be. See [docs/chaos.md](docs/chaos.md).
+
 Integration tests need only Docker running, not `docker compose`. The load test needs every service up, and the gateway's IP limit raised for its setup: `GATEWAY_IP_LIMIT=1000 make run-gateway`. Fuzz the cursor decoder with `go test -short -run '^$' -fuzz FuzzDecodeCursor -fuzztime 30s ./internal/wallet`. More in [docs/testing.md](docs/testing.md).
 
 ## Layout
