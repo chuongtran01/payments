@@ -6,9 +6,9 @@ A payments backend in Go, built as a set of small services: users sign up, open 
 
 | Service | Port | Role |
 |---|---|---|
-| `gateway` | 8080 (metrics 9080) | Public API: JWT auth, Redis rate limits, CORS; proxies to auth/transfer/webhook, calls wallet over gRPC |
+| `gateway` | 8080 (metrics 9080) | Public API: JWT auth, Redis rate limits, CORS; calls the wallet over gRPC, proxies everything else |
 | `auth` | 8082 | Register, login, refresh/logout; signs Ed25519 JWTs |
-| `wallet` | 8081 HTTP, 9081 gRPC | Double-entry ledger, wallets, deposits, holds (`Hold`/`Capture`/`Release`), currency conversion, statements; reconciles its ledger on a schedule |
+| `wallet` | 9081 gRPC, 8081 HTTP | Double-entry ledger; wallets, balances, deposits and holds (`Hold`/`Capture`/`Release`) over gRPC; entries, CSV statements and currency conversion over HTTP; reconciles its ledger on a schedule |
 | `transfer` | 8083 | Transfer saga: risk check → hold → capture, releasing the hold if capture fails; velocity in Redis |
 | `notification` | 8084 | Consumes events, emails users (Mailpit), keeps dead letters |
 | `webhook` | 8085 | Users' endpoints; turns transfer events into signed deliveries, retried on a schedule |
@@ -18,10 +18,11 @@ Each service owns its own Postgres database (`wallet`, `auth`, `transfer`, `noti
 ## Design highlights
 
 - **Double-entry ledger**: every movement is balanced debits and credits; system accounts are the other side of deposits.
+- **Holds**: a transfer first holds the sender's money in a system account, then captures it to the receiver or releases it back. A hold is placed only in a wallet its user owns, and a capture re-reads the receiver under lock, so a wallet frozen meanwhile isn't paid.
 - **Sagas**: transfers follow a state machine (`pending → funds_held → completed`, or `in_review` while a person decides, or `failed` / `compensating → reversed`). See [docs/transfer-state-machine.md](docs/transfer-state-machine.md).
 - **Risk check**: before the hold, rules score each transfer allow, review or deny (any deny wins). Velocity, how many transfers and how much a user sent lately, comes from one Lua script in Redis, so concurrent transfers count atomically. A reviewed transfer waits in `in_review` with its money held, until a person approves or rejects it, or 24 h pass and it's rejected. Every decision is logged in `risk_decisions`. Rules in [docs/transfer-state-machine.md](docs/transfer-state-machine.md#risk-rules).
 - **Transactional outbox**: events are written in the same DB transaction as the change, then relayed to NATS: at least once, so JetStream drops repeats by event ID and consumers skip what they've done. See [docs/events.md](docs/events.md).
-- **Idempotency**: `Idempotency-Key` header on deposits and transfers, backed by Postgres and Redis.
+- **Idempotency**: an `Idempotency-Key` on deposits, conversions and transfers, backed by Postgres and Redis: a retry gets the first response back, and the money moves once. A hold's ID is its transfer's, so the saga can retry every step.
 - **Webhooks**: one delivery row per event per endpoint is both the work queue and the delivery log. Workers claim due rows with `FOR UPDATE SKIP LOCKED` and a one-minute lease, sign them the [Standard Webhooks](https://www.standardwebhooks.com/) way (HMAC-SHA256, `whsec_` secrets), and retry failures with backoff and jitter until they give up; users can replay. Endpoints can't point inside our network: the URL is checked when registered, and every connection's address after DNS. See [docs/webhooks.md](docs/webhooks.md).
 - **Currency conversion**: a quote prices it, exactly (rates in integer ten-billionths, `math/big`, one rounding, never in the user's favour), and is spent once. The conversion posts through the house's `fx` account in each currency, so each currency balances on its own. See [docs/fx.md](docs/fx.md).
 - **Mutual TLS**: every call between our services is over mTLS, with a certificate from our CA naming each side. The name decides who may call what, per gRPC service or internal route; being inside the network proves nothing. See [docs/mtls.md](docs/mtls.md).
@@ -127,7 +128,7 @@ The default schedule waits 5 s, 5 min, 30 min, 2 h, 5 h, 10 h and 10 h before gi
 make test                     # unit tests only, no Docker
 make test-integration         # every test, each package on its own throwaway containers (testcontainers)
 make test-race                # every test, under the race detector
-make test-integration PKGS=./internal/wallet TESTFLAGS='-run Transfer'
+make test-integration PKGS=./internal/wallet TESTFLAGS='-run Hold'
 make cover                    # coverage report
 make loadtest                 # k6 load test of transfers, against the running services
 make generate                 # sqlc + buf lint + buf generate
