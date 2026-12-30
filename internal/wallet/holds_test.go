@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	walletv1 "github.com/chuongtran01/payments/gen/wallet/v1"
 	"github.com/chuongtran01/payments/internal/platform/apperr"
 	"github.com/chuongtran01/payments/internal/wallet"
 	"github.com/chuongtran01/payments/internal/wallet/walletevents"
@@ -351,5 +352,33 @@ func TestCaptureSeesAFreeze(t *testing.T) {
 	}
 	if got := balance(t, s, bob); got != 0 {
 		t.Errorf("bob's balance = %d, want 0: frozen, so not paid", got)
+	}
+}
+
+// The transfer service names the user it holds money for. The wallet holds
+// it only if that user owns the wallet: it trusts the transfer service to
+// name the right user (mTLS), but not to name the right wallet.
+func TestHoldNeedsTheOwner(t *testing.T) {
+	t.Parallel()
+	svc := wallet.NewService(newStore(t))
+	alice := newWallet(t, svc, 1000)
+	w, err := svc.Wallet(t.Context(), alice)
+	if err != nil {
+		t.Fatalf("wallet: %v", err)
+	}
+	holds := wallet.NewHoldServer(svc)
+	hold := func(owner uuid.UUID) error {
+		_, err := holds.Hold(t.Context(), &walletv1.HoldRequest{
+			HoldId: uuid.NewString(), OwnerId: owner.String(), WalletId: alice.String(),
+			Amount: &walletv1.Money{AmountMinor: 1000, Currency: "USD"},
+		})
+		return err
+	}
+	if err := hold(uuid.New()); !errors.Is(err, wallet.ErrWalletNotFound) {
+		t.Fatalf("hold for someone else: err = %v, want %v", err, wallet.ErrWalletNotFound)
+	}
+	// Nothing was held: the owner can still hold all of it.
+	if err := hold(*w.OwnerID); err != nil {
+		t.Errorf("hold for the owner: %v", err)
 	}
 }
