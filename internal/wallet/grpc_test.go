@@ -72,7 +72,27 @@ func newGRPC(t *testing.T) grpcEnv {
 	return grpcEnv{svc, client, healthpb.NewHealthClient(conn), auth.NewSigner(key, time.Minute)}
 }
 
-// as returns a context that sends an access token for a new user.
+// user returns a context that sends an access token for a new user.
+func (e grpcEnv) user(t *testing.T) context.Context {
+	t.Helper()
+	token, err := e.signer.Issue(uuid.New(), time.Now())
+	if err != nil {
+		t.Fatalf("issue token: %v", err)
+	}
+	return authn.WithToken(t.Context(), token)
+}
+
+// balance returns the wallet's balance, as its owner reads it.
+func (e grpcEnv) balance(t *testing.T, ctx context.Context, wallet string) int64 {
+	t.Helper()
+	resp, err := e.client.GetBalance(ctx, &walletv1.GetBalanceRequest{WalletId: wallet})
+	if err != nil {
+		t.Fatalf("balance: %v", err)
+	}
+	return resp.GetBalance().GetAmountMinor()
+}
+
+// as returns a context that sends an access token for the wallet's owner.
 func (e grpcEnv) as(t *testing.T, wallet uuid.UUID) context.Context {
 	t.Helper()
 	w, err := e.svc.Wallet(t.Context(), wallet)
@@ -146,6 +166,105 @@ func TestGRPCErrors(t *testing.T) {
 	}
 	_, err = env.client.Deposit(ctx, deposit(key, 700))
 	expect(t, "key reused", err, codes.FailedPrecondition, "")
+}
+
+func TestCreateWallet(t *testing.T) {
+	t.Parallel()
+	env := newGRPC(t)
+	ctx := env.user(t)
+	// The rows run in order: the duplicate needs the wallet from the first.
+	tests := []struct {
+		name     string
+		currency string
+		code     codes.Code
+	}{
+		{"created", "USD", codes.OK},
+		{"one per currency", "USD", codes.AlreadyExists},
+		{"another currency", "JPY", codes.OK},
+		{"lowercase currency", "usd", codes.InvalidArgument},
+		{"unsupported currency", "XYZ", codes.InvalidArgument},
+	}
+	for _, tt := range tests {
+		_, err := env.client.CreateWallet(ctx, &walletv1.CreateWalletRequest{Currency: tt.currency})
+		expect(t, tt.name, err, tt.code, "")
+	}
+}
+
+func TestDeposit(t *testing.T) {
+	t.Parallel()
+	env := newGRPC(t)
+	alice, theirs := newWallet(t, env.svc, 0), newWallet(t, env.svc, 0)
+	ctx := env.as(t, alice)
+	usd := func(amount int64) *walletv1.Money { return &walletv1.Money{AmountMinor: amount, Currency: "USD"} }
+	tests := []struct {
+		name   string
+		wallet string
+		amount *walletv1.Money
+		code   codes.Code
+	}{
+		{"deposited", alice.String(), usd(2500), codes.OK},
+		{"zero", alice.String(), usd(0), codes.InvalidArgument},
+		{"negative", alice.String(), usd(-2500), codes.InvalidArgument},
+		{"over the maximum", alice.String(), usd(100_000_001), codes.InvalidArgument},
+		{"wrong currency", alice.String(), &walletv1.Money{AmountMinor: 2500, Currency: "EUR"}, codes.InvalidArgument},
+		{"unknown wallet", uuid.NewString(), usd(2500), codes.NotFound},
+		{"someone else's wallet", theirs.String(), usd(2500), codes.NotFound},
+	}
+	for _, tt := range tests {
+		_, err := env.client.Deposit(ctx, &walletv1.DepositRequest{
+			IdempotencyKey: uuid.NewString(), WalletId: tt.wallet, Amount: tt.amount,
+		})
+		expect(t, tt.name, err, tt.code, "")
+	}
+	// Only the first deposit was valid, so only it may have moved money.
+	if got := env.balance(t, ctx, alice.String()); got != 2500 {
+		t.Errorf("balance = %d, want 2500", got)
+	}
+}
+
+func TestDepositRetryStorm(t *testing.T) {
+	t.Parallel()
+	env := newGRPC(t)
+	alice := newWallet(t, env.svc, 0)
+	ctx := env.as(t, alice)
+	// One deposit, sent twenty times at once with the same key: a client that
+	// retries in a panic. The client itself retries ABORTED, a key in use.
+	req := &walletv1.DepositRequest{
+		IdempotencyKey: uuid.NewString(), WalletId: alice.String(),
+		Amount: &walletv1.Money{AmountMinor: 100, Currency: "USD"},
+	}
+	ids := make(chan string, 20)
+	errs := concurrently(20, func() error {
+		resp, err := env.client.Deposit(ctx, req)
+		if err == nil {
+			ids <- resp.GetTransactionId()
+		}
+		return err
+	})
+	close(ids)
+	refused := 0
+	for _, err := range errs {
+		if err == nil {
+			continue
+		}
+		if status.Code(err) != codes.Aborted {
+			t.Fatalf("deposit: %v", err)
+		}
+		refused++ // still in use after the client's retries
+	}
+	// Every success is the same deposit, replayed.
+	seen := make(map[string]bool)
+	for id := range ids {
+		seen[id] = true
+	}
+	t.Logf("%d succeeded, %d refused as in progress", 20-refused, refused)
+	if len(seen) != 1 {
+		t.Errorf("%d different transactions, want 1", len(seen))
+	}
+	// And the money arrived once: one dollar, not twenty.
+	if got := env.balance(t, ctx, alice.String()); got != 100 {
+		t.Errorf("balance = %d, want 100", got)
+	}
 }
 
 // expect checks that err is a status with the code, and with a detail that

@@ -19,22 +19,6 @@ import (
 // The API's JSON shapes. They're separate from the database models on
 // purpose: those follow the schema, these are a contract with our clients.
 type (
-	walletResponse struct {
-		ID        uuid.UUID  `json:"id"`
-		OwnerID   *uuid.UUID `json:"owner_id"`
-		Currency  string     `json:"currency"`
-		CreatedAt time.Time  `json:"created_at"`
-	}
-	balanceResponse struct {
-		WalletID uuid.UUID `json:"wallet_id"`
-		Balance  Money     `json:"balance"`
-	}
-	depositResponse struct {
-		TransactionID uuid.UUID `json:"transaction_id"`
-		WalletID      uuid.UUID `json:"wallet_id"`
-		Amount        Money     `json:"amount"`
-		CreatedAt     time.Time `json:"created_at"`
-	}
 	entryResponse struct {
 		ID            int64     `json:"id"`
 		TransactionID uuid.UUID `json:"transaction_id"`
@@ -57,12 +41,10 @@ type (
 	}
 )
 
-func toWallet(a Account) walletResponse {
-	return walletResponse{ID: a.ID, OwnerID: a.OwnerID, Currency: a.Currency, CreatedAt: a.CreatedAt}
-}
-
-// Handler serves the wallet API over HTTP. It only translates: JSON and URLs
-// in, calls to the Service, JSON out. The rules live in the Service.
+// Handler serves the parts of the wallet API that suit HTTP: entries, CSV
+// statements and currency conversion, which the gateway proxies, and finance's
+// trial balance. The rest is gRPC. It only translates: JSON and URLs in, calls
+// to the Service, JSON out. The rules live in the Service.
 type Handler struct {
 	svc  *Service
 	keys *idempotency.Store
@@ -75,10 +57,6 @@ func NewHandler(svc *Service, keys *idempotency.Store) *Handler {
 
 // Register adds the wallet API's routes to mux.
 func (h *Handler) Register(mux *http.ServeMux) {
-	mux.Handle("POST /v1/wallets", httpx.HandlerFunc(h.createWallet))
-	mux.Handle("GET /v1/wallets/{id}", httpx.HandlerFunc(h.getWallet))
-	mux.Handle("GET /v1/wallets/{id}/balance", httpx.HandlerFunc(h.getBalance))
-	mux.Handle("POST /v1/wallets/{id}/deposits", httpx.HandlerFunc(h.deposit))
 	mux.Handle("GET /v1/wallets/{id}/entries", httpx.HandlerFunc(h.listEntries))
 	mux.Handle("GET /v1/wallets/{id}/statement.csv", httpx.HandlerFunc(h.statement))
 	mux.Handle("POST /v1/fx/quotes", httpx.HandlerFunc(h.quote))
@@ -117,74 +95,6 @@ func (h *Handler) idempotent(w http.ResponseWriter, r *http.Request, req any, do
 	}
 	resp.Write(w)
 	return nil
-}
-
-func (h *Handler) createWallet(w http.ResponseWriter, r *http.Request) error {
-	var req struct {
-		Currency string `json:"currency"`
-	}
-	if err := httpx.DecodeJSON(w, r, &req); err != nil {
-		return err
-	}
-	acc, err := h.svc.CreateWallet(r.Context(), caller(r.Context()).String(), req.Currency)
-	if err != nil {
-		return err
-	}
-	w.Header().Set("Location", "/v1/wallets/"+acc.ID.String())
-	httpx.WriteJSON(w, r, http.StatusCreated, toWallet(acc))
-	return nil
-}
-
-func (h *Handler) getWallet(w http.ResponseWriter, r *http.Request) error {
-	id, err := walletID(r)
-	if err != nil {
-		return err
-	}
-	acc, err := h.as(r).Wallet(r.Context(), id)
-	if err != nil {
-		return err
-	}
-	httpx.WriteJSON(w, r, http.StatusOK, toWallet(acc))
-	return nil
-}
-
-func (h *Handler) getBalance(w http.ResponseWriter, r *http.Request) error {
-	id, err := walletID(r)
-	if err != nil {
-		return err
-	}
-	b, err := h.as(r).Balance(r.Context(), id)
-	if err != nil {
-		return err
-	}
-	httpx.WriteJSON(w, r, http.StatusOK, balanceResponse{
-		WalletID: b.AccountID,
-		Balance:  Money{Amount: b.Balance, Currency: b.Currency},
-	})
-	return nil
-}
-
-func (h *Handler) deposit(w http.ResponseWriter, r *http.Request) error {
-	id, err := walletID(r)
-	if err != nil {
-		return err
-	}
-	var amount Money
-	if err := httpx.DecodeJSON(w, r, &amount); err != nil {
-		return err
-	}
-	return h.idempotent(w, r, amount, func(svc *Service) (idempotency.Response, error) {
-		tx, err := svc.Deposit(r.Context(), id, amount)
-		if err != nil {
-			return idempotency.Response{}, err
-		}
-		return idempotency.JSON(http.StatusCreated, depositResponse{
-			TransactionID: tx.ID,
-			WalletID:      id,
-			Amount:        amount,
-			CreatedAt:     tx.CreatedAt,
-		})
-	})
 }
 
 func (h *Handler) listEntries(w http.ResponseWriter, r *http.Request) error {

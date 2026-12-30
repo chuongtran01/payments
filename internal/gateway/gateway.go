@@ -64,6 +64,8 @@ func New(cfg Config) http.Handler {
 	mux.Handle("POST /v1/wallets/{id}/deposits", private(walletTimeout, rpc(wallet.deposit)))
 	// Statements are files, not messages: the wallets' REST API streams them
 	mux.Handle("GET /v1/wallets/{id}/statement.csv", private(reportTimeout, newProxy(cfg.WalletAPI)))
+	// Entries, a page at a time: only users read them, so they stay REST too
+	mux.Handle("GET /v1/wallets/{id}/entries", private(walletTimeout, newProxy(cfg.WalletAPI)))
 
 	// Quotes and Conversions: only users call them, so stay REST
 	mux.Handle("/v1/fx/", private(walletTimeout, newProxy(cfg.WalletAPI)))

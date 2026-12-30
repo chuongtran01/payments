@@ -90,6 +90,7 @@ POST /v1/wallets
 GET  /v1/wallets/{id}
 GET  /v1/wallets/{id}/balance
 POST /v1/wallets/{id}/deposits
+GET  /v1/wallets/{id}/entries?limit=20&cursor=…                     # newest first, a page at a time
 GET  /v1/wallets/{id}/statement.csv?from=yyyy-mm-dd&to=yyyy-mm-dd   # up to a year, UTC days
 POST /v1/transfers
 GET  /v1/transfers/{id}

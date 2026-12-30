@@ -3,19 +3,9 @@
 Candidates to review at the end.
 
 The wallet's direct transfer is gone: transfers run as sagas, and the hold
-tests (`holds_test.go`) cover what its tests did.
-
-## 1. Part of the wallet's HTTP layer
-
-`internal/wallet/http.go` can't go as a whole: the gateway proxies statements
-(`statement.csv`) and FX (`/v1/fx/`) to it, and finance's trial balance is on
-its internal port. What the gateway serves over gRPC instead is duplicated
-here, and can go, with its cases in `http_test.go`:
-
-- `POST /v1/wallets`, `GET /v1/wallets/{id}`, `/balance`, `/deposits`, `/entries`
-
-Check nothing else (scripts, `api/*.http`) calls those on the wallet's port
-first.
+tests (`holds_test.go`) cover what its tests did. So are the wallet's HTTP
+routes the gateway calls over gRPC: what's left of `http.go` is what the
+gateway proxies (entries, statements, FX) and finance's trial balance.
 
 ## Not removable, but worth fixing at the same time
 
