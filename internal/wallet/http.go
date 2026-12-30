@@ -46,13 +46,6 @@ type (
 		Entries    []entryResponse `json:"entries"`
 		NextCursor string          `json:"next_cursor,omitempty"`
 	}
-	transferResponse struct {
-		TransactionID uuid.UUID `json:"transaction_id"`
-		From          uuid.UUID `json:"from"`
-		To            uuid.UUID `json:"to"`
-		Amount        Money     `json:"amount"`
-		CreatedAt     time.Time `json:"created_at"`
-	}
 	quoteResponse struct {
 		ID            uuid.UUID  `json:"id"`
 		Sell          Money      `json:"sell"`
@@ -88,7 +81,6 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.Handle("POST /v1/wallets/{id}/deposits", httpx.HandlerFunc(h.deposit))
 	mux.Handle("GET /v1/wallets/{id}/entries", httpx.HandlerFunc(h.listEntries))
 	mux.Handle("GET /v1/wallets/{id}/statement.csv", httpx.HandlerFunc(h.statement))
-	mux.Handle("POST /v1/transfers", httpx.HandlerFunc(h.transfer))
 	mux.Handle("POST /v1/fx/quotes", httpx.HandlerFunc(h.quote))
 	mux.Handle("POST /v1/fx/conversions", httpx.HandlerFunc(h.convert))
 }
@@ -223,32 +215,6 @@ func (h *Handler) listEntries(w http.ResponseWriter, r *http.Request) error {
 	}
 	httpx.WriteJSON(w, r, http.StatusOK, resp)
 	return nil
-}
-
-func (h *Handler) transfer(w http.ResponseWriter, r *http.Request) error {
-	var req struct {
-		From     string `json:"from"`
-		To       string `json:"to"`
-		Amount   int64  `json:"amount"`
-		Currency string `json:"currency"`
-	}
-	if err := httpx.DecodeJSON(w, r, &req); err != nil {
-		return err
-	}
-	return h.idempotent(w, r, req, func(svc *Service) (idempotency.Response, error) {
-		amount := Money{Amount: req.Amount, Currency: req.Currency}
-		tr, err := svc.Transfer(r.Context(), req.From, req.To, amount)
-		if err != nil {
-			return idempotency.Response{}, err
-		}
-		return idempotency.JSON(http.StatusCreated, transferResponse{
-			TransactionID: tr.TransactionID,
-			From:          tr.From,
-			To:            tr.To,
-			Amount:        tr.Amount,
-			CreatedAt:     tr.CreatedAt,
-		})
-	})
 }
 
 func toQuote(q FXQuote) quoteResponse {

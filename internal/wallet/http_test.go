@@ -222,51 +222,6 @@ func TestEntriesRejectsBadQueries(t *testing.T) {
 	}
 }
 
-func TestTransferEndpoint(t *testing.T) {
-	t.Parallel()
-	env := newAPI(t)
-	api, bobs := env.user(t), env.user(t)
-	alice, euros := createWallet(t, api, "USD"), createWallet(t, api, "EUR")
-	bob := createWallet(t, bobs, "USD")
-	if rr := call(api, "POST", "/v1/wallets/"+alice+"/deposits", `{"amount": 1000, "currency": "USD"}`); rr.Code != http.StatusCreated {
-		t.Fatalf("deposit: status %d: %s", rr.Code, rr.Body)
-	}
-
-	tests := []struct {
-		name     string
-		from, to string
-		amount   int64
-		currency string
-		status   int
-		code     string
-	}{
-		{"transferred", alice, bob, 600, "USD", 201, ""},
-		{"insufficient funds", alice, bob, 600, "USD", 422, "insufficient_funds"},
-		{"to the same wallet", alice, alice, 100, "USD", 422, "invalid_input"},
-		{"to another currency", alice, euros, 100, "USD", 422, "invalid_input"},
-		{"wrong currency", alice, bob, 100, "EUR", 422, "invalid_input"},
-		{"unknown wallet", alice, uuid.NewString(), 100, "USD", 422, "invalid_input"},
-		{"from someone else's wallet", bob, alice, 100, "USD", 422, "invalid_input"},
-		{"zero", alice, bob, 0, "USD", 422, "invalid_input"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			body := fmt.Sprintf(`{"from": %q, "to": %q, "amount": %d, "currency": %q}`, tt.from, tt.to, tt.amount, tt.currency)
-			rr := call(api, "POST", "/v1/transfers", body)
-			if rr.Code != tt.status {
-				t.Fatalf("status = %d, want %d: %s", rr.Code, tt.status, rr.Body)
-			}
-			if got := decode[errorJSON](t, rr).Error.Code; got != tt.code {
-				t.Errorf("code = %q, want %q", got, tt.code)
-			}
-		})
-	}
-
-	expectBalance(t, api, alice, 400)
-	expectBalance(t, bobs, bob, 600)
-}
-
 func expectBalance(t *testing.T, api http.Handler, wallet string, want int64) {
 	t.Helper()
 	rr := call(api, "GET", "/v1/wallets/"+wallet+"/balance", "")
@@ -275,22 +230,18 @@ func expectBalance(t *testing.T, api http.Handler, wallet string, want int64) {
 	}
 }
 
-func TestTransferRetryStorm(t *testing.T) {
+func TestDepositRetryStorm(t *testing.T) {
 	t.Parallel()
 	env := newAPI(t)
-	api, bobs := env.user(t), env.user(t)
-	alice, bob := createWallet(t, api, "USD"), createWallet(t, bobs, "USD")
-	deposit := call(api, "POST", "/v1/wallets/"+alice+"/deposits", `{"amount": 1000, "currency": "USD"}`)
-	if deposit.Code != http.StatusCreated {
-		t.Fatalf("deposit: status %d: %s", deposit.Code, deposit.Body)
-	}
-	// One transfer, sent twenty times at once with the same key: a client that
+	api := env.user(t)
+	alice := createWallet(t, api, "USD")
+	// One deposit, sent twenty times at once with the same key: a client that
 	// retries in a panic. Collect every response.
 	key := uuid.NewString()
-	body := fmt.Sprintf(`{"from": %q, "to": %q, "amount": 100, "currency": "USD"}`, alice, bob)
+	path, body := "/v1/wallets/"+alice+"/deposits", `{"amount": 100, "currency": "USD"}`
 	responses := make(chan *httptest.ResponseRecorder, 20)
 	concurrently(20, func() error {
-		responses <- callWithKey(api, "POST", "/v1/transfers", key, body)
+		responses <- callWithKey(api, "POST", path, key, body)
 		return nil
 	})
 	close(responses)
@@ -317,11 +268,10 @@ func TestTransferRetryStorm(t *testing.T) {
 		t.Errorf("%d requests ran, with %d different bodies; want exactly 1 of each", ran, len(bodies))
 	}
 	// Now that it's done, a retry gets the stored response.
-	rr := callWithKey(api, "POST", "/v1/transfers", key, body)
+	rr := callWithKey(api, "POST", path, key, body)
 	if rr.Header().Get(idempotency.ReplayedHeader) != "true" || !bodies[rr.Body.String()] {
 		t.Errorf("retry: status %d, not the stored response: %s", rr.Code, rr.Body)
 	}
-	// And the money moved once: one dollar, not twenty.
-	expectBalance(t, api, alice, 900)
-	expectBalance(t, bobs, bob, 100)
+	// And the money arrived once: one dollar, not twenty.
+	expectBalance(t, api, alice, 100)
 }

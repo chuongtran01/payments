@@ -35,13 +35,10 @@ service WalletService {
   // GetBalance returns a wallet's balance, derived from its ledger entries.
   rpc GetBalance(GetBalanceRequest) returns (GetBalanceResponse);
 
-  // Deposit adds money from outside to one of the caller's wallet, once per idempotency key, like Transfer
-  rpc Deposit(DepositRequest) returns (DepositResponse);
-
-  // Transfer moves money between two wallets in the same currency. It runs
+  // Deposit adds money from outside to one of the caller's wallets. It runs
   // once per idempotency key: a retry with the same key returns the first
   // response, and moves nothing.
-  rpc Transfer(TransferRequest) returns (TransferResponse);
+  rpc Deposit(DepositRequest) returns (DepositResponse);
 }
 
 // Money is an amount in minor units of a currency, like cents. Never a float.
@@ -78,23 +75,6 @@ message GetBalanceResponse {
   Money balance = 2;
 }
 
-message TransferRequest {
-  // Chosen by the caller, unique per transfer: 1 to 255 characters. Send the
-  // same key again to retry safely.
-  string idempotency_key = 1;
-  string from_wallet_id = 2;
-  string to_wallet_id = 3;
-  Money amount = 4;
-}
-
-message TransferResponse {
-  string transaction_id = 1;
-  string from_wallet_id = 2;
-  string to_wallet_id = 3;
-  Money amount = 4;
-  google.protobuf.Timestamp create_time = 5;
-}
-
 message CreateWalletRequest {
   string currency = 1;
 }
@@ -104,6 +84,8 @@ message CreateWalletResponse {
 }
 
 message DepositRequest {
+  // Chosen by the caller, unique per deposit: 1 to 255 characters. Send the
+  // same key again to retry safely.
   string idempotency_key = 1;
   string wallet_id = 2;
   Money amount = 3;

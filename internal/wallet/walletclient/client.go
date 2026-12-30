@@ -14,9 +14,9 @@ import (
 
 // serviceConfig is how gRPC calls the wallet: spread over all its addresses,
 // and with automatic retries, but only where a retry can't do harm. Reads are
-// always safe. Transfer is safe only because a retry sends the same message,
+// always safe. Deposit is safe only because a retry sends the same message,
 // with the same idempotency key, and holds because the hold ID is one.
-// ABORTED is a transfer that's still running.
+// ABORTED is a request with that key that's still running.
 const serviceConfig = `{
 	"loadBalancingConfig": [{"round_robin": {}}],
 	"methodConfig": [{
@@ -33,7 +33,6 @@ const serviceConfig = `{
 		}
 	}, {
 		"name": [
-			{"service": "wallet.v1.WalletService", "method": "Transfer"},
 			{"service": "wallet.v1.WalletService", "method": "Deposit"},
 			{"service": "wallet.v1.HoldService"}
 		],

@@ -103,30 +103,6 @@ func (s *GRPCServer) GetBalance(ctx context.Context, req *walletv1.GetBalanceReq
 	}, nil
 }
 
-func (s *GRPCServer) Transfer(ctx context.Context, req *walletv1.TransferRequest) (*walletv1.TransferResponse, error) {
-	amount := fromMoney(req.GetAmount())
-	resp := &walletv1.TransferResponse{}
-	err := s.once(ctx, req.GetIdempotencyKey(), req, resp, func(svc *Service) (proto.Message, error) {
-		tr, err := svc.Transfer(ctx, req.GetFromWalletId(), req.GetToWalletId(), amount)
-		if err != nil {
-			return nil, err
-		}
-		return &walletv1.TransferResponse{
-			TransactionId: tr.TransactionID.String(),
-			FromWalletId:  tr.From.String(),
-			ToWalletId:    tr.To.String(),
-			Amount:        toMoney(tr.Amount),
-			CreateTime:    timestamppb.New(tr.CreatedAt),
-		}, nil
-	})
-
-	if err != nil {
-		return nil, err
-	}
-
-	return resp, nil
-}
-
 func (s *GRPCServer) Deposit(ctx context.Context, req *walletv1.DepositRequest) (*walletv1.DepositResponse, error) {
 	id, err := parseID("wallet_id", req.GetWalletId())
 	if err != nil {
