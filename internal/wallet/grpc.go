@@ -190,6 +190,9 @@ func NewHoldServer(s *Service) *HoldServer {
 	return &HoldServer{svc: s}
 }
 
+// Hold holds money for the user named in owner_id, and only in a wallet that
+// user owns: any other wallet is not found. That owner_id is the right user is
+// up to the transfer service, the only caller mTLS lets in.
 func (s *HoldServer) Hold(ctx context.Context, req *walletv1.HoldRequest) (*walletv1.HoldResponse, error) {
 	id, err := parseID("hold_id", req.GetHoldId())
 	if err != nil {
