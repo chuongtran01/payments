@@ -52,7 +52,7 @@ func (f *FanOut) Consume(ctx context.Context, js jetstream.JetStream) (jetstream
 
 	consumer, err := js.CreateOrUpdateConsumer(ctx, transferevents.Stream, jetstream.ConsumerConfig{
 		Durable:        "webhook",
-		Description:    "turns transfer evetns into webhook deliveries",
+		Description:    "turns transfer events into webhook deliveries",
 		FilterSubjects: []string{"transfer.events.>"},
 		DeliverPolicy:  jetstream.DeliverNewPolicy,
 		AckPolicy:      jetstream.AckExplicitPolicy,

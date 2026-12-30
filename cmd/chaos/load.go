@@ -13,11 +13,11 @@ import (
 // A sent transfer: the key we sent it with, and what API said
 type sent struct {
 	key      string
-	id       uuid.UUID // tranfer's ID, or uuid.Nil (never got an answer)
+	id       uuid.UUID // transfer's ID, or uuid.Nil (never got an answer)
 	replayed bool      // a retry found it already there
 }
 
-// A load sends transfeer between customers at a steady rate, like clients do, whatever happens to the system meanwhile, and keeps track of each one.
+// A load sends transfers between customers at a steady rate, like clients do, whatever happens to the system meanwhile, and keeps track of each one.
 type load struct {
 	client    *client
 	customers []customer

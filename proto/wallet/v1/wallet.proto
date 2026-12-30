@@ -19,7 +19,7 @@ service HoldService {
   // Release gives a hold back to its wallet
   rpc Release(ReleaseRequest) returns (ReleaseResponse);
 
-  // Returns wallet status: what a transfeer check before it holds money
+  // Returns wallet status: what a transfer checks before it holds money
   rpc DescribeWallet(DescribeWalletRequest) returns (DescribeWalletResponse);
 }
 

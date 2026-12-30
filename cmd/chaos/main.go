@@ -30,7 +30,7 @@ func main() {
 	rate := flag.Int("rate", 20, "transfers a second")
 	duration := flag.Duration("duration", time.Minute, "how long to send transfers for")
 	settle := flag.Duration("settle", 3*time.Minute, "how long the system gets to settle afterwards")
-	faults := flag.String("faults", "", "a script that breeaks things while transfer are sent")
+	faults := flag.String("faults", "", "a script that breaks things while transfers are sent")
 	flag.Parse()
 
 	// The run lasts as long as it takes; Ctrl-C stops it.

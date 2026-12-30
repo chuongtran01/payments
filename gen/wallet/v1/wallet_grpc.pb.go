@@ -42,7 +42,7 @@ type HoldServiceClient interface {
 	Capture(ctx context.Context, in *CaptureRequest, opts ...grpc.CallOption) (*CaptureResponse, error)
 	// Release gives a hold back to its wallet
 	Release(ctx context.Context, in *ReleaseRequest, opts ...grpc.CallOption) (*ReleaseResponse, error)
-	// Returns wallet status: what a transfeer check before it holds money
+	// Returns wallet status: what a transfer checks before it holds money
 	DescribeWallet(ctx context.Context, in *DescribeWalletRequest, opts ...grpc.CallOption) (*DescribeWalletResponse, error)
 }
 
@@ -108,7 +108,7 @@ type HoldServiceServer interface {
 	Capture(context.Context, *CaptureRequest) (*CaptureResponse, error)
 	// Release gives a hold back to its wallet
 	Release(context.Context, *ReleaseRequest) (*ReleaseResponse, error)
-	// Returns wallet status: what a transfeer check before it holds money
+	// Returns wallet status: what a transfer checks before it holds money
 	DescribeWallet(context.Context, *DescribeWalletRequest) (*DescribeWalletResponse, error)
 	mustEmbedUnimplementedHoldServiceServer()
 }
