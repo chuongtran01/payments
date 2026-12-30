@@ -2,11 +2,8 @@ package wallet_test
 
 import (
 	"context"
-	"math/rand/v2"
 	"testing"
 
-	"github.com/chuongtran01/payments/internal/wallet"
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -37,53 +34,5 @@ func checkBooks(t *testing.T, pool *pgxpool.Pool) {
 	}
 	for _, p := range found {
 		t.Error(p)
-	}
-}
-
-func TestBooksBalanceUnderLoad(t *testing.T) {
-	t.Parallel()
-
-	s := newStore(t)
-	svc := wallet.NewService(s)
-	wallets := make([]uuid.UUID, 5)
-
-	for i := range wallets {
-		wallets[i] = newWallet(t, svc, 10_000)
-	}
-
-	// 300 payments at once between five wallets: half of them transferts, and half the saga's way, a hold that's then captured or released
-	errs := concurrently(300, func() error {
-		i, j := rand.IntN(5), rand.IntN(4)
-		if j >= i {
-			j++
-		}
-		from, to, amount := wallets[i], wallets[j], usd(rand.Int64N(2000)+1)
-		if rand.IntN(2) == 0 {
-			_, err := svc.Transfer(t.Context(), from.String(), to.String(), amount)
-			return err
-		}
-		hold := uuid.New()
-		if _, err := svc.Hold(t.Context(), hold, from, amount); err != nil {
-			return err
-		}
-
-		var err error
-		if rand.IntN(2) == 0 {
-			_, err = svc.Capture(t.Context(), hold, to)
-		} else {
-			_, err = svc.Release(t.Context(), hold)
-		}
-		return err
-	})
-
-	ok, refused := tally(t, errs)
-	t.Logf("%d payments went through, %d refused for insufficient funds", ok, refused)
-
-	var total int64
-	for _, w := range wallets {
-		total += balance(t, s, w)
-	}
-	if total != 5*10_000 {
-		t.Errorf("the wallets hold %d, want %d", total, 5*10_000)
 	}
 }

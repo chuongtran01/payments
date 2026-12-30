@@ -26,10 +26,11 @@ const (
 )
 
 var (
-	ErrWalletFrozen     = apperr.NewRule("wallet_frozen", "wallet is frozen")
-	ErrCurrencyMismatch = apperr.NewRule("currency_mismatch", "wallets have different currencies")
-	ErrHoldSettled      = apperr.NewRule("hold_settled", "hold is already captured or released")
-	ErrHoldNotFound     = fmt.Errorf("hold %w", apperr.ErrNotFound)
+	ErrInsufficientFunds = apperr.NewRule("insufficient_funds", "insufficient funds")
+	ErrWalletFrozen      = apperr.NewRule("wallet_frozen", "wallet is frozen")
+	ErrCurrencyMismatch  = apperr.NewRule("currency_mismatch", "wallets have different currencies")
+	ErrHoldSettled       = apperr.NewRule("hold_settled", "hold is already captured or released")
+	ErrHoldNotFound      = fmt.Errorf("hold %w", apperr.ErrNotFound)
 )
 
 // Hold sets money aside from a wallet, as hold id. Calling it again is safe.

@@ -1,6 +1,7 @@
 package wallet
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -260,4 +261,20 @@ func systemAccount(ctx context.Context, q *walletdb.Queries, name, currency stri
 		return Account{}, fmt.Errorf("%s account %s: %w", name, currency, err)
 	}
 	return acc, nil
+}
+
+// lockInOrder locks both wallets in a fixed order, lowest ID first. If one
+// conversion locked A then B while another locked B then A, each would hold
+// one lock and wait for the other: a deadlock. With one order for everyone,
+// the second waits at the first lock holding nothing.
+func lockInOrder(ctx context.Context, q *walletdb.Queries, a, b uuid.UUID) error {
+	if bytes.Compare(a[:], b[:]) > 0 {
+		a, b = b, a
+	}
+	for _, id := range []uuid.UUID{a, b} {
+		if _, err := q.LockAccount(ctx, id); err != nil {
+			return fmt.Errorf("lock account %s: %w", id, err)
+		}
+	}
+	return nil
 }

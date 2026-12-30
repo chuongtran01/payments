@@ -2,6 +2,7 @@ package wallet_test
 
 import (
 	"errors"
+	"sync"
 	"testing"
 
 	"github.com/chuongtran01/payments/internal/platform/postgres"
@@ -55,6 +56,58 @@ func balance(t *testing.T, s *wallet.Store, id uuid.UUID) int64 {
 		t.Fatalf("balance: %v", err)
 	}
 	return b.Balance
+}
+
+func usd(cents int64) wallet.Money {
+	return wallet.Money{Amount: cents, Currency: "USD"}
+}
+
+func newWallet(t *testing.T, svc *wallet.Service, amount int64) uuid.UUID {
+	t.Helper()
+	w, err := svc.CreateWallet(t.Context(), uuid.NewString(), "USD")
+	if err != nil {
+		t.Fatalf("create wallet: %v", err)
+	}
+	if amount > 0 {
+		if _, err := svc.Deposit(t.Context(), w.ID, usd(amount)); err != nil {
+			t.Fatalf("deposit: %v", err)
+		}
+	}
+	return w.ID
+}
+
+func concurrently(n int, fn func() error) []error {
+	errs := make([]error, n)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			<-start
+			errs[i] = fn()
+		})
+	}
+	close(start) // the starting gun: every goroutine is waiting on it
+	wg.Wait()
+	return errs
+}
+
+func tally(t *testing.T, errs []error) (ok, refused int) {
+	t.Helper()
+	var failed []error
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			ok++
+		case errors.Is(err, wallet.ErrInsufficientFunds):
+			refused++
+		default:
+			failed = append(failed, err)
+		}
+	}
+	if len(failed) > 0 {
+		t.Errorf("%d of %d payments failed, the first with: %v", len(failed), len(errs), failed[0])
+	}
+	return ok, refused
 }
 
 func TestPostTransaction(t *testing.T) {
