@@ -71,6 +71,43 @@ services:
       timeout: 3s
       retries: 10
 
+  # Kafka, one broker in KRaft mode: it is its own controller, no ZooKeeper.
+  # Next to NATS until the services move over (docs/kafka-migration.md).
+  # Two listeners: kafka:9092 for containers, localhost:9092 for the host.
+  kafka:
+    image: apache/kafka:4.2.0
+    container_name: payments-kafka
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,EXTERNAL://:9094,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      CLUSTER_ID: t0SAoO-9TuuipqhjvxEX3g # any 16 bytes, base64: kafka-storage.sh random-uuid
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      # One broker: Kafka's own topics can't have more than one copy
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      # Topics are created by our code, with their settings, never by a typo
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
+    ports:
+      - "9092:9094"
+    volumes:
+      - kafkadata:/var/lib/kafka/data
+    # Healthy once the broker answers a client
+    healthcheck:
+      test: [ "CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null" ]
+      interval: 10s
+      timeout: 10s
+      start_period: 20s
+      retries: 10
+
   # MailPIT mail server for testing email notifications
   mailpit:
     image: axllent/mailpit:v1.27
@@ -287,6 +324,7 @@ services:
 
 volumes:
   pgdata:
+  kafkadata:
 
 # Mounted as files under /run/secrets, never copied into an image. make keys
 # and make certs create them.

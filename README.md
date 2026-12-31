@@ -56,7 +56,7 @@ docker compose --profile app up -d --build --wait
 Or only the infrastructure in Docker, and the services from source:
 
 ```sh
-docker compose up -d          # Postgres, Redis, NATS, Mailpit, Jaeger, Prometheus, Grafana
+docker compose up -d          # Postgres, Redis, NATS, Kafka, Mailpit, Jaeger, Prometheus, Grafana
 
 for s in wallet auth transfer notification webhook; do make migrate-up SERVICE=$s; done
 
