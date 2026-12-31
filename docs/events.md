@@ -108,7 +108,7 @@ An offset covers everything before it, so a consumer can't skip past a record it
 | failed, might work later | retried in place, backing off from 1 s to a minute | retried in place, every 5 s |
 | failed `MaxAttempts` (5) times | dead letter, committed | retried until it works |
 
-The fan-out's only failure is its database, which fails every event alike, so it retries until the database is back. Notification's failures can be one email's, so it gives up after 5 attempts: a retry topic would let the rest of the partition go on meanwhile.
+The fan-out's only failure is its database, which fails every event alike, so it retries until the database is back. Notification's failures can be one email's, so it gives up after 5 attempts: a retry topic would let the rest of the partition go on meanwhile: see [notification-retry.md](notification-retry.md).
 
 Dead letters go to notification's `dead_letters` table, keyed by topic, partition and offset (offsets count per partition), and `notification_dead_letters_total` counts them: it should stay at zero. `make dead-letters` lists them, and `make replay-dead-letters` tries them again.
 
