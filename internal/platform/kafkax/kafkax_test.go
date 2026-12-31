@@ -68,6 +68,20 @@ func retention(t *testing.T, cl *kgo.Client, topic string) string {
 	return ""
 }
 
+// expectRetention waits for topic's retention.ms to be want. A config change
+// is eventually consistent: the controller takes it, and each broker applies
+// it to the metadata it answers from a moment later.
+func expectRetention(t *testing.T, cl *kgo.Client, topic, want, what string) {
+	t.Helper()
+	var got string
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if got = retention(t, cl, topic); got == want {
+			return
+		}
+	}
+	t.Errorf("retention.ms = %q, want %s (%s)", got, want, what)
+}
+
 func TestEnsureTopic(t *testing.T) {
 	t.Parallel()
 	cl := newClient(t)
@@ -85,17 +99,13 @@ func TestEnsureTopic(t *testing.T) {
 	if got := len(details[topic.Name].Partitions); got != 3 {
 		t.Errorf("partitions = %d, want 3", got)
 	}
-	if got := retention(t, cl, topic.Name); got != "86400000" {
-		t.Errorf("retention.ms = %q, want 86400000 (a day)", got)
-	}
+	expectRetention(t, cl, topic.Name, "86400000", "a day")
 	// A changed retention rolls out with the next start.
 	topic.Retention = 48 * time.Hour
 	if err := kafkax.EnsureTopic(t.Context(), cl, topic); err != nil {
 		t.Fatalf("ensure again: %v", err)
 	}
-	if got := retention(t, cl, topic.Name); got != "172800000" {
-		t.Errorf("retention.ms = %q, want 172800000 (two days)", got)
-	}
+	expectRetention(t, cl, topic.Name, "172800000", "two days")
 }
 
 func TestWaitForTopic(t *testing.T) {
