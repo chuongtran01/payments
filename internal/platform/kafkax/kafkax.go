@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/twmb/franz-go/pkg/kadm"
@@ -36,6 +37,22 @@ func NewClient(brokers []string, name string, logger *slog.Logger, opts ...kgo.O
 		return nil, fmt.Errorf("kafka: client for %v: %w", brokers, err)
 	}
 	return cl, nil
+}
+
+// ParseBrokers reads a list of brokers from config, like
+// "kafka-0:9092,kafka-1:9092". Two or three are enough as seeds, however big
+// the cluster: the client learns the rest from them.
+func ParseBrokers(s string) ([]string, error) {
+	var brokers []string
+	for b := range strings.SplitSeq(s, ",") {
+		if b = strings.TrimSpace(b); b != "" {
+			brokers = append(brokers, b)
+		}
+	}
+	if len(brokers) == 0 {
+		return nil, errors.New("no brokers: want host:port, comma-separated")
+	}
+	return brokers, nil
 }
 
 // Ping is the readiness check. A Kafka client opens connections when it

@@ -164,6 +164,7 @@ services:
       WALLET_DATABASE_URL: postgres://wallet_app:wallet_app@postgres:5432/wallet?sslmode=disable
       WALLET_REDIS_URL: redis://redis:6379/0
       WALLET_NATS_URL: nats://nats:4222
+      WALLET_KAFKA_BROKERS: kafka:9092
       WALLET_AUTH_PUBLIC_KEY_FILE: /run/secrets/auth_public_key
       # Every 15s here to watch it work. By default: daily at 02:00 UTC
       WALLET_RECONCILE_EVERY: 15s
@@ -173,6 +174,7 @@ services:
     depends_on:
       wallet-migrate: { condition: service_completed_successfully }
       nats: { condition: service_healthy }
+      kafka: { condition: service_healthy }
 
   wallet-migrate:
     <<: *migrate
@@ -214,6 +216,7 @@ services:
       TRANSFER_WALLET_ADDR: ${TRANSFER_WALLET_ADDR:-dns:///wallet:9081} # make chaos-up: through Toxiproxy
       TRANSFER_REDIS_URL: redis://redis:6379/0
       TRANSFER_NATS_URL: nats://nats:4222
+      TRANSFER_KAFKA_BROKERS: kafka:9092
       TRANSFER_AUTH_PUBLIC_KEY_FILE: /run/secrets/auth_public_key
       TRANSFER_TLS_DIR: /run/secrets/transfer_tls
       TRANSFER_RISK_MAX_COUNT: ${TRANSFER_RISK_MAX_COUNT:-5} # loadtest needs more: make loadtest-up
@@ -222,6 +225,7 @@ services:
     depends_on:
       transfer-migrate: { condition: service_completed_successfully }
       nats: { condition: service_healthy }
+      kafka: { condition: service_healthy }
 
   transfer-migrate:
     <<: *migrate

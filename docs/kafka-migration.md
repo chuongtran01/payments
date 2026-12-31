@@ -53,7 +53,7 @@ A message that can never succeed, such as one that isn't valid JSON (today's Ter
 The client is `twmb/franz-go`: pure Go, with consumer groups, an idempotent producer and an admin API in one library.
 
 - **`internal/platform/kafkax`** (new, replaces `natsx`): connect, create topics if missing, wait for a topic, a header carrier for OpenTelemetry, a health check for `/readyz`.
-- **Outbox relay** (`internal/platform/outbox/relay.go`): produce with `acks=all` and the idempotent producer, wait for the broker's ack, then mark the row published. Claiming rows with `FOR UPDATE SKIP LOCKED` stays the same.
+- **Outbox relay** (`internal/platform/outbox/relay.go`) — done: it publishes every event to **both** NATS and Kafka until every consumer reads Kafka, and marks a row published once both have it. Each service's outbox feeds one topic (`wallet.events`, `transfer.events`). The record's key is the event envelope's `aggregate_id` (the wallet, or the transfer), its headers `event-id`, `event-type` and the trace context. `ProduceSync` waits for the broker's ack, each send bounded by `PublishTimeout` (10 s), so a Kafka outage can't hold the batch's transaction open. A repeat after a crash is dropped by NATS but kept by Kafka: consumers skip an `event-id` they've seen.
 - **Consumers**: rewrite `internal/notification/consume.go`, `internal/webhook/fanout.go` and `cmd/eventlog` on a consumer group loop, with the retry steps above. The handlers that do the work stay as they are.
 - **Event packages** (`walletevents`, `transferevents`): a topic name and a message key instead of subjects and a `StreamConfig`.
 - **Chaos tool** (`cmd/chaos/status.go`): consumer lag from the admin API instead of JetStream consumer info.
@@ -82,7 +82,7 @@ One Kafka broker in KRaft mode replaces the NATS server everywhere it runs; KRaf
 
 Each step leaves the system working, so it can be committed and tested on its own.
 
-1. `kafkax` and the outbox relay, with the relay's tests on a Kafka container.
+1. `kafkax` and the outbox relay, with the relay's tests on a Kafka container. — done
 2. The consumers, with retry topics and dead letters, and their tests.
 3. Compose, so the whole stack runs on Kafka; the load test passes.
 4. kind and Helm.

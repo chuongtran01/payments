@@ -45,6 +45,7 @@ services:
     env:
       WALLET_REDIS_URL: redis://redis:6379/0
       WALLET_NATS_URL: nats://nats:4222
+      WALLET_KAFKA_BROKERS: kafka:9092
       WALLET_AUTH_PUBLIC_KEY_FILE: /run/secrets/auth/public.pem
       WALLET_TLS_DIR: /run/secrets/tls
     resources:
@@ -78,6 +79,7 @@ services:
       TRANSFER_WALLET_ADDR: dns:///wallet-grpc:9081
       TRANSFER_REDIS_URL: redis://redis:6379/0
       TRANSFER_NATS_URL: nats://nats:4222
+      TRANSFER_KAFKA_BROKERS: kafka:9092
       TRANSFER_AUTH_PUBLIC_KEY_FILE: /run/secrets/auth/public.pem
       TRANSFER_TLS_DIR: /run/secrets/tls
     resources:

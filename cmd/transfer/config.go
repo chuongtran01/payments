@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/chuongtran01/payments/internal/platform/config"
+	"github.com/chuongtran01/payments/internal/platform/kafkax"
 	"github.com/chuongtran01/payments/internal/platform/logging"
 	"github.com/chuongtran01/payments/internal/transfer/risk"
 )
@@ -23,6 +24,8 @@ type Config struct {
 	PublicKeyFile   string
 	NATSURL         string
 	NATSReplicas    int
+	KafkaBrokers    []string
+	KafkaReplicas   int
 	RedisURL        string
 	ReviewTimeout   time.Duration
 	Risk            risk.Limits
@@ -45,6 +48,8 @@ func loadConfig(env *config.Env) (Config, error) {
 		PublicKeyFile:   env.Required("TRANSFER_AUTH_PUBLIC_KEY_FILE"),
 		NATSURL:         env.String("TRANSFER_NATS_URL", "nats://localhost:4222"),
 		NATSReplicas:    env.Int("TRANSFER_NATS_REPLICAS", 1),
+		KafkaBrokers:    config.Parse(env, "TRANSFER_KAFKA_BROKERS", []string{"localhost:9092"}, kafkax.ParseBrokers),
+		KafkaReplicas:   env.Int("TRANSFER_KAFKA_REPLICAS", 1),
 		RedisURL:        env.String("TRANSFER_REDIS_URL", "redis://localhost:6379/0"),
 		ReviewTimeout:   env.Duration("TRANSFER_REVIEW_TIMEOUT", 24*time.Hour),
 		Risk: risk.Limits{
@@ -71,6 +76,9 @@ func loadConfig(env *config.Env) (Config, error) {
 	}
 	if c.NATSReplicas < 1 || c.NATSReplicas > 5 {
 		env.Invalid("TRANSFER_NATS_REPLICAS", "must be between 1 and 5")
+	}
+	if c.KafkaReplicas < 1 || c.KafkaReplicas > 5 {
+		env.Invalid("TRANSFER_KAFKA_REPLICAS", "must be between 1 and 5")
 	}
 	if c.Risk.CountWindow > c.Risk.AmountWindow {
 		env.Invalid("TRANSFER_RISK_COUNT_WINDOW", "must not be longer than TRANSFER_RISK_AMOUNT_WINDOW")

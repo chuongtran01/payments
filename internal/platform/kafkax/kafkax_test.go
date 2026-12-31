@@ -210,3 +210,14 @@ func TestRecordsRoundTrip(t *testing.T) {
 		t.Errorf("every wallet in one partition: the key should spread them")
 	}
 }
+
+func TestParseBrokers(t *testing.T) {
+	t.Parallel()
+	got, err := kafkax.ParseBrokers(" kafka-0:9092, kafka-1:9092,,")
+	if err != nil || !slices.Equal(got, []string{"kafka-0:9092", "kafka-1:9092"}) {
+		t.Errorf("ParseBrokers = %v, %v; want [kafka-0:9092 kafka-1:9092]", got, err)
+	}
+	if _, err := kafkax.ParseBrokers(" , "); err == nil {
+		t.Error("ParseBrokers of no brokers: err = nil, want an error")
+	}
+}

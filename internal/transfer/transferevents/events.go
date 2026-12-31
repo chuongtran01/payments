@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/chuongtran01/payments/internal/platform/kafkax"
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go/jetstream"
 )
@@ -32,6 +33,20 @@ func StreamConfig(replicas int) jetstream.StreamConfig {
 		Replicas:   replicas,
 		MaxAge:     30 * 24 * time.Hour,
 		Duplicates: 10 * time.Minute,
+	}
+}
+
+// Topic is the Kafka topic of every transfer event, keyed by transfer: a
+// transfer's events stay in order.
+const Topic = "transfer.events"
+
+// TopicConfig is the transfer.events topic, like the wallet.events topic.
+func TopicConfig(replicas int16) kafkax.Topic {
+	return kafkax.Topic{
+		Name:       Topic,
+		Partitions: 3,
+		Replicas:   replicas,
+		Retention:  30 * 24 * time.Hour,
 	}
 }
 

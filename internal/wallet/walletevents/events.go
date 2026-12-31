@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/chuongtran01/payments/internal/fx"
+	"github.com/chuongtran01/payments/internal/platform/kafkax"
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go/jetstream"
 )
@@ -41,6 +42,24 @@ func StreamConfig(replicas int) jetstream.StreamConfig {
 		// A message with a Nats-Msg-Id seen in the last ten minutes is
 		// acknowledged, and dropped: publishing twice stores it once.
 		Duplicates: 10 * time.Minute,
+	}
+}
+
+// Topic is the Kafka topic of every wallet event. Each is keyed by the wallet
+// it's about, the sender's for a transfer or a conversion: a wallet's events
+// stay in order, and wallets spread over the partitions.
+const Topic = "wallet.events"
+
+// TopicConfig is the wallet.events topic, kept on replicas brokers. Records
+// stay for 30 days, read or not, as in the WALLET stream: a new consumer can
+// replay history, and a broken one can catch up after a fix.
+func TopicConfig(replicas int16) kafkax.Topic {
+	return kafkax.Topic{
+		Name:       Topic,
+		Partitions: 3,
+		Replicas:   replicas,
+		Retention:  30 * 24 * time.Hour,
+		MaxBytes:   1 << 30,
 	}
 }
 

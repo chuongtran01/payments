@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/chuongtran01/payments/internal/platform/config"
+	"github.com/chuongtran01/payments/internal/platform/kafkax"
 	"github.com/chuongtran01/payments/internal/platform/logging"
 )
 
@@ -24,6 +25,8 @@ type Config struct {
 	PublicKeyFile   string
 	NATSURL         string
 	NATSReplicas    int
+	KafkaBrokers    []string
+	KafkaReplicas   int
 	FXQuoteTTL      time.Duration
 	FXFeeBps        int
 	ReconcileEvery  time.Duration
@@ -49,6 +52,8 @@ func loadConfig(env *config.Env) (Config, error) {
 		PublicKeyFile:   env.Required("WALLET_AUTH_PUBLIC_KEY_FILE"),
 		NATSURL:         env.String("WALLET_NATS_URL", "nats://localhost:4222"),
 		NATSReplicas:    env.Int("WALLET_NATS_REPLICAS", 1),
+		KafkaBrokers:    config.Parse(env, "WALLET_KAFKA_BROKERS", []string{"localhost:9092"}, kafkax.ParseBrokers),
+		KafkaReplicas:   env.Int("WALLET_KAFKA_REPLICAS", 1),
 		FXQuoteTTL:      env.Duration("WALLET_FX_QUOTE_TTL", 30*time.Second),
 		FXFeeBps:        env.Int("WALLET_FX_FEE_BPS", 50),
 		ReconcileEvery:  env.Duration("WALLET_RECONCILE_EVERY", 24*time.Hour),
@@ -70,6 +75,9 @@ func loadConfig(env *config.Env) (Config, error) {
 	}
 	if c.NATSReplicas < 1 || c.NATSReplicas > 5 {
 		env.Invalid("WALLET_NATS_REPLICAS", "must be between 1 and 5")
+	}
+	if c.KafkaReplicas < 1 || c.KafkaReplicas > 5 {
+		env.Invalid("WALLET_KAFKA_REPLICAS", "must be between 1 and 5")
 	}
 	if c.FXFeeBps < 0 || c.FXFeeBps > 1000 {
 		env.Invalid("WALLET_FX_FEE_BPS", "must be between 0 and 1000: ten percent")

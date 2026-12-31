@@ -2,11 +2,13 @@ package outbox
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"sync"
 	"time"
 
+	"github.com/chuongtran01/payments/internal/platform/kafkax"
 	"github.com/chuongtran01/payments/internal/platform/natsx"
 	"github.com/chuongtran01/payments/internal/platform/telemetry"
 	"github.com/google/uuid"
@@ -14,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"github.com/twmb/franz-go/pkg/kgo"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
@@ -21,21 +24,33 @@ import (
 
 var tracer = otel.Tracer("github.com/chuongtran01/payments/internal/platform/outbox")
 
+// Relay publishes a service's outbox. While we move from NATS to Kafka, it
+// publishes every event to both, to JetStream on the event's subject and to
+// the service's Kafka topic, and marks it published once both have it.
 type Relay struct {
 	pool      *pgxpool.Pool
 	js        jetstream.JetStream
+	kafka     *kgo.Client
+	topic     string
 	logger    *slog.Logger
 	BatchSize int
 	MaxWait   time.Duration
+	// PublishTimeout bounds each send to Kafka. Left alone, a Kafka client
+	// retries a record for as long as no broker answers, and the batch would
+	// hold its transaction, and its rows' locks, open all that time.
+	PublishTimeout time.Duration
 }
 
-func NewRelay(pool *pgxpool.Pool, js jetstream.JetStream, logger *slog.Logger) *Relay {
+func NewRelay(pool *pgxpool.Pool, js jetstream.JetStream, kafka *kgo.Client, topic string, logger *slog.Logger) *Relay {
 	return &Relay{
-		pool:      pool,
-		js:        js,
-		logger:    logger,
-		BatchSize: 100,
-		MaxWait:   5 * time.Second,
+		pool:           pool,
+		js:             js,
+		kafka:          kafka,
+		topic:          topic,
+		logger:         logger,
+		BatchSize:      100,
+		MaxWait:        5 * time.Second,
+		PublishTimeout: 10 * time.Second,
 	}
 }
 
@@ -93,8 +108,12 @@ func (r *Relay) PublishBatch(ctx context.Context) (int, error) {
 	return len(published), pubErr
 }
 
-// publish sends m to JetStream, in a span that continues the trace m was
-// written in, and passes that trace on in the message's headers.
+// publish sends m to JetStream and to Kafka, in a span that continues the
+// trace m was written in, and passes that trace on in the headers.
+//
+// If Kafka fails after JetStream took it, the event is published again later:
+// JetStream drops the repeat by its Nats-Msg-Id. Kafka keeps any repeat, so a
+// consumer skips an event-id it has seen.
 func (r *Relay) publish(ctx context.Context, m message) error {
 	ctx, span := tracer.Start(
 		telemetry.Extract(ctx, m.TraceContext),
@@ -113,7 +132,39 @@ func (r *Relay) publish(ctx context.Context, m message) error {
 	if _, err := r.js.PublishMsg(ctx, msg, jetstream.WithMsgID(m.EventID.String())); err != nil {
 		return fmt.Errorf("outbox: publish %s: %w", m.EventID, err)
 	}
+
+	// ProduceSync waits until the broker has the record, on every in-sync
+	// copy: only then may the row be marked published.
+	produceCtx, cancel := context.WithTimeout(ctx, r.PublishTimeout)
+	defer cancel()
+	if err := r.kafka.ProduceSync(produceCtx, r.record(ctx, m)).FirstErr(); err != nil {
+		return fmt.Errorf("outbox: produce %s to %s: %w", m.EventID, r.topic, err)
+	}
 	return nil
+}
+
+// record is m as a Kafka record. Every payload is an event envelope (package
+// events): its type goes in a header, and the thing it's about, a wallet or a
+// transfer, is the key, so that thing's events share a partition, in order.
+// A payload without them still goes out, with no key.
+func (r *Relay) record(ctx context.Context, m message) *kgo.Record {
+	var envelope struct {
+		Type        string    `json:"type"`
+		AggregateID uuid.UUID `json:"aggregate_id"`
+	}
+	_ = json.Unmarshal(m.Payload, &envelope) // json in Postgres: it parses
+
+	rec := &kgo.Record{Topic: r.topic, Value: m.Payload}
+	headers := kafkax.HeaderCarrier{Headers: &rec.Headers}
+	headers.Set("event-id", m.EventID.String())
+	if envelope.Type != "" {
+		headers.Set("event-type", envelope.Type)
+	}
+	if envelope.AggregateID != uuid.Nil {
+		rec.Key = []byte(envelope.AggregateID.String())
+	}
+	telemetry.Inject(ctx, headers)
+	return rec
 }
 
 // Run publishes events until ctx is canceled. After a full batch, it goes

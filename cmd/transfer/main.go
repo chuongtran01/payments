@@ -21,6 +21,7 @@ import (
 	"github.com/chuongtran01/payments/internal/platform/debug"
 	"github.com/chuongtran01/payments/internal/platform/health"
 	"github.com/chuongtran01/payments/internal/platform/httpx"
+	"github.com/chuongtran01/payments/internal/platform/kafkax"
 	"github.com/chuongtran01/payments/internal/platform/logging"
 	"github.com/chuongtran01/payments/internal/platform/mtls"
 	"github.com/chuongtran01/payments/internal/platform/natsx"
@@ -116,6 +117,17 @@ func main() {
 	stream := transferevents.StreamConfig(cfg.NATSReplicas)
 	if err := natsx.EnsureStream(context.Background(), js, stream); err != nil {
 		logger.Error("create stream", "err", err)
+		os.Exit(1)
+	}
+
+	// Kafka too, while we move from NATS: the relay publishes to both.
+	kafka, err := kafkax.NewClient(cfg.KafkaBrokers, "transfer", logger)
+	if err != nil {
+		logger.Error("kafka client", "err", err)
+		os.Exit(1)
+	}
+	if err := kafkax.EnsureTopic(context.Background(), kafka, transferevents.TopicConfig(int16(cfg.KafkaReplicas))); err != nil {
+		logger.Error("create topic", "err", err)
 		os.Exit(1)
 	}
 
@@ -221,7 +233,7 @@ func main() {
 
 	var orch, relay sync.WaitGroup
 	orch.Go(func() { orchestrator.Run(orchCtx) })
-	relay.Go(func() { outbox.NewRelay(pool, js, logger).Run(relayCtx) })
+	relay.Go(func() { outbox.NewRelay(pool, js, kafka, transferevents.Topic, logger).Run(relayCtx) })
 
 	go func() {
 		logger.Info("transfer service listening", "addr", srv.Addr)
@@ -268,8 +280,9 @@ func main() {
 	wallet.Close()
 	rdb.Close()
 	nc.Close()
+	kafka.Close()
 	pool.Close()
-	logger.Info("wallet client, redis, nats and database pool closed")
+	logger.Info("wallet client, redis, nats, kafka and database pool closed")
 	// Last, the spans still waiting in the batch, from everything that stopped.
 	if err := stopTracing(shutdownCtx); err != nil {
 		logger.Error("flush traces", "err", err)
