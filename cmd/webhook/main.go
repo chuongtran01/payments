@@ -18,13 +18,13 @@ import (
 	"github.com/chuongtran01/payments/internal/platform/config"
 	"github.com/chuongtran01/payments/internal/platform/health"
 	"github.com/chuongtran01/payments/internal/platform/httpx"
+	"github.com/chuongtran01/payments/internal/platform/kafkax"
 	"github.com/chuongtran01/payments/internal/platform/logging"
-	"github.com/chuongtran01/payments/internal/platform/natsx"
 	"github.com/chuongtran01/payments/internal/platform/postgres"
 	"github.com/chuongtran01/payments/internal/platform/telemetry"
+	"github.com/chuongtran01/payments/internal/transfer/transferevents"
 	"github.com/chuongtran01/payments/internal/webhook"
 	"github.com/chuongtran01/payments/internal/webhook/webhookdb"
-	"github.com/nats-io/nats.go/jetstream"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
@@ -102,15 +102,10 @@ func main() {
 	worker := webhook.NewWorker(q, webhook.NewClient(production), logger)
 	worker.Schedule = cfg.RetrySchedule
 
-	nc, err := natsx.Connect(cfg.NATSURL, "webhook", logger)
+	kafka, err := kafkax.NewClient(cfg.KafkaBrokers, "webhook", logger,
+		webhook.ConsumerOpts(webhook.Group, transferevents.Topic)...)
 	if err != nil {
-		logger.Error("connect to nats", "err", err)
-		os.Exit(1)
-	}
-	logger.Info("connected to nats", "url", nc.ConnectedUrl())
-	js, err := jetstream.New(nc)
-	if err != nil {
-		logger.Error("jetstream", "err", err)
+		logger.Error("kafka client", "err", err)
 		os.Exit(1)
 	}
 
@@ -118,7 +113,7 @@ func main() {
 		logger,
 		map[string]health.Check{
 			"postgres": pool.Ping,
-			"nats":     natsx.Connected(nc),
+			"kafka":    kafkax.Ping(kafka),
 		},
 	)
 
@@ -151,11 +146,19 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	cc, err := webhook.NewFanOut(q, worker.Wake, logger).Consume(ctx, js)
-	if err != nil {
-		logger.Error("consume", "err", err)
+	if err := kafkax.WaitForTopic(ctx, kafka, transferevents.Topic); err != nil {
+		logger.Error("wait for topic", "err", err)
 		os.Exit(1)
 	}
+	// The fan-out stops with ctx, committing what it handled; Close then
+	// leaves the group, so the other replicas take its partitions at once.
+	consumerCtx, stopConsumer := context.WithCancel(context.Background())
+	var consumer sync.WaitGroup
+	consumer.Go(func() {
+		if err := webhook.NewFanOut(q, worker.Wake, logger).Consume(consumerCtx, kafka); err != nil {
+			logger.Error("consume", "err", err)
+		}
+	})
 	workerCtx, stopWorker := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
 	wg.Go(func() {
@@ -185,15 +188,15 @@ func main() {
 	logger.Info("server stopped")
 
 	// Stop pulling events, and finish ones we have. Then the worker finishes its batch, and stops
-	cc.Drain()
-	<-cc.Closed()
+	stopConsumer()
+	consumer.Wait()
+	kafka.Close()
 	stopWorker()
 	wg.Wait()
 	logger.Info("consumer and worker stopped")
 
-	nc.Close()
 	pool.Close()
-	logger.Info("nats and database pool closed")
+	logger.Info("database pool closed")
 	// Last, the spans still waiting in the batch, from everything that stopped.
 	if err := stopTracing(shutdownCtx); err != nil {
 		logger.Error("flush traces", "err", err)

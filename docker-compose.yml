@@ -295,7 +295,7 @@ services:
     environment: &webhook-env
       <<: *env
       WEBHOOK_DATABASE_URL: postgres://webhook_app:webhook_app@postgres:5432/webhook?sslmode=disable
-      WEBHOOK_NATS_URL: nats://nats:4222
+      WEBHOOK_KAFKA_BROKERS: kafka:9092
       WEBHOOK_AUTH_PUBLIC_KEY_FILE: /run/secrets/auth_public_key
       WEBHOOK_RETRY_SCHEDULE: ${WEBHOOK_RETRY_SCHEDULE:-}
     secrets: [ auth_public_key ]
@@ -305,6 +305,7 @@ services:
     depends_on:
       webhook-migrate: { condition: service_completed_successfully }
       transfer: { condition: service_healthy }
+      kafka: { condition: service_healthy }
 
   webhook-migrate:
     <<: *migrate

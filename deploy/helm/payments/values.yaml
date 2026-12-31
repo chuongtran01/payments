@@ -112,7 +112,7 @@ services:
     database: webhook-db
     files: { auth: auth-public-key }
     env:
-      WEBHOOK_NATS_URL: nats://nats:4222
+      WEBHOOK_KAFKA_BROKERS: kafka:9092
       WEBHOOK_AUTH_PUBLIC_KEY_FILE: /run/secrets/auth/public.pem
     resources:
       requests:

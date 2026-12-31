@@ -25,10 +25,10 @@ Most of the move is a one-to-one swap: streams become topics, durable consumers 
 
 Retries move from the broker into our code. JetStream redelivers one message later (NakWithDelay), counts attempts (MaxDeliver) and drops one for good (Term). Kafka has none of these: a consumer reads a partition in order, and commits one offset that covers everything before it, so it can't skip ahead past a message it's still retrying.
 
-The notification and webhook fan-out consumers handle a failure in three steps:
+The notification consumer handles a failure in three steps (the webhook fan-out needs only the first: see below):
 
 1. **Retry in place**, a few times with a short backoff, for brief outages such as a database blip. The partition waits meanwhile.
-2. **Hand it to a retry topic** (`notification.retry`, `webhook-fanout.retry`) with the attempt count in a header, and commit. A retry consumer reads that topic, waits until the message is due, and handles it again. The main partition moves on.
+2. **Hand it to a retry topic** (`notification.retry`) with the attempt count in a header, and commit. A retry consumer reads that topic, waits until the message is due, and handles it again. The main partition moves on.
 3. **Dead letter** after the last attempt: write the row as today (`dead_letters` in the notification database), and commit. `make dead-letters` and `make replay-dead-letters` keep working.
 
 ```mermaid
@@ -58,6 +58,7 @@ The client is `twmb/franz-go`: pure Go, with consumer groups, an idempotent prod
     - `cmd/eventlog` — done: group `eventlog` on `wallet.events`, starting at the first record when it has no offset, committing after each batch is printed. Two things to carry over to the others:
         - With `BlockRebalanceOnPoll`, call `AllowRebalance` before `Close`: leaving the group is a rebalance, and `Close` would wait for it forever.
         - A member that's killed, not closed, stays in the group until its session times out (45 s), and every rebalance waits for it meanwhile. Shut consumers down cleanly.
+    - Webhook fan-out — done: group `webhook-fanout` on `transfer.events`, starting at the end like NATS's `DeliverNew`. The service no longer connects to NATS. It skips the retry topic: its only failure is the database, which fails every event alike, so it retries in place for as long as it takes. The batch stops at the failed event, commits what came before, rewinds the partition to it (`SetOffsets`) and allows rebalances between tries, so the group isn't held up.
 - **Event packages** (`walletevents`, `transferevents`): a topic name and a message key instead of subjects and a `StreamConfig`.
 - **Chaos tool** (`cmd/chaos/status.go`): consumer lag from the admin API instead of JetStream consumer info.
 - **Config**: each service's `*_NATS_URL` becomes `*_KAFKA_BROKERS`.

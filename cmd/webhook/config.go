@@ -6,11 +6,12 @@ import (
 	"time"
 
 	"github.com/chuongtran01/payments/internal/platform/config"
+	"github.com/chuongtran01/payments/internal/platform/kafkax"
 	"github.com/chuongtran01/payments/internal/platform/logging"
 	"github.com/chuongtran01/payments/internal/webhook"
 )
 
-// Config is everything the transfer service reads from its environment.
+// Config is everything the webhook service reads from its environment.
 type Config struct {
 	Env             string // development or production
 	HTTPAddr        string
@@ -20,7 +21,7 @@ type Config struct {
 	LogFormat       string
 	DatabaseURL     string
 	DBMaxConns      int
-	NATSURL         string
+	KafkaBrokers    []string
 	PublicKeyFile   string
 	RetrySchedule   []time.Duration // the wait before each retry
 }
@@ -36,7 +37,7 @@ func loadConfig(env *config.Env) (Config, error) {
 		LogLevel:        config.Parse(env, "LOG_LEVEL", slog.LevelInfo, logging.ParseLevel),
 		DatabaseURL:     env.Required("WEBHOOK_DATABASE_URL"),
 		DBMaxConns:      env.Int("WEBHOOK_DB_MAX_CONNS", 10),
-		NATSURL:         env.String("WEBHOOK_NATS_URL", "nats://localhost:4222"),
+		KafkaBrokers:    config.Parse(env, "WEBHOOK_KAFKA_BROKERS", []string{"localhost:9092"}, kafkax.ParseBrokers),
 		PublicKeyFile:   env.Required("WEBHOOK_AUTH_PUBLIC_KEY_FILE"),
 		RetrySchedule:   config.Parse(env, "WEBHOOK_RETRY_SCHEDULE", webhook.Schedule, parseDurations),
 	}
