@@ -25,7 +25,6 @@ func enqueue(ctx context.Context, q *walletdb.Queries, typ string, aggregate uui
 
 	err = q.InsertOutboxEvent(ctx, walletdb.InsertOutboxEventParams{
 		EventID:      evt.ID,
-		Subject:      walletevents.Subject(typ),
 		Payload:      payload,
 		TraceContext: telemetry.Carry(ctx),
 	})

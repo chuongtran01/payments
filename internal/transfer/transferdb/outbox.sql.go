@@ -13,24 +13,18 @@ import (
 )
 
 const insertOutboxEvent = `-- name: InsertOutboxEvent :exec
-INSERT INTO outbox (event_id, subject, payload, trace_context)
-VALUES ($1, $2, $3, $4)
+INSERT INTO outbox (event_id, payload, trace_context)
+VALUES ($1, $2, $3)
 `
 
 type InsertOutboxEventParams struct {
 	EventID      uuid.UUID
-	Subject      string
 	Payload      []byte
 	TraceContext propagation.MapCarrier
 }
 
 // Must run in the transaction that made the event happen
 func (q *Queries) InsertOutboxEvent(ctx context.Context, arg InsertOutboxEventParams) error {
-	_, err := q.db.Exec(ctx, insertOutboxEvent,
-		arg.EventID,
-		arg.Subject,
-		arg.Payload,
-		arg.TraceContext,
-	)
+	_, err := q.db.Exec(ctx, insertOutboxEvent, arg.EventID, arg.Payload, arg.TraceContext)
 	return err
 }

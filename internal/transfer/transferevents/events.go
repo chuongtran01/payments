@@ -1,16 +1,11 @@
 package transferevents
 
 import (
-	"strings"
 	"time"
 
 	"github.com/chuongtran01/payments/internal/platform/kafkax"
 	"github.com/google/uuid"
-	"github.com/nats-io/nats.go/jetstream"
 )
-
-// Stream holds every event the transfer service publishes.
-const Stream = "TRANSFER"
 
 // Event types: a transfer is over.
 const (
@@ -18,23 +13,6 @@ const (
 	Failed         = "transfer.failed.v1" // refused or reversed: nothing moved
 	ReviewRequired = "transfer.review_required.v1"
 )
-
-// Subject is where events of type t are published.
-func Subject(t string) string {
-	return "transfer.events." + strings.TrimPrefix(t, "transfer.")
-}
-
-// StreamConfig is the TRANSFER stream, like the WALLET stream.
-func StreamConfig(replicas int) jetstream.StreamConfig {
-	return jetstream.StreamConfig{
-		Name:       Stream,
-		Subjects:   []string{"transfer.events.>"},
-		Storage:    jetstream.FileStorage,
-		Replicas:   replicas,
-		MaxAge:     30 * 24 * time.Hour,
-		Duplicates: 10 * time.Minute,
-	}
-}
 
 // Topic is the Kafka topic of every transfer event, keyed by transfer: a
 // transfer's events stay in order.

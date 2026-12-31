@@ -7,14 +7,13 @@ import (
 )
 
 var (
-	postgresURL, natsURL string
-	brokers              []string
+	postgresURL string
+	brokers     []string
 )
 
 func TestMain(m *testing.M) {
 	testkit.Main(m, func(k *testkit.Kit) {
 		postgresURL = k.Postgres("wallet")
-		natsURL = k.NATS()
 		brokers = k.Kafka()
 	})
 }

@@ -22,8 +22,6 @@ type Config struct {
 	WalletAddr      string
 	DBMaxConns      int
 	PublicKeyFile   string
-	NATSURL         string
-	NATSReplicas    int
 	KafkaBrokers    []string
 	KafkaReplicas   int
 	RedisURL        string
@@ -46,8 +44,6 @@ func loadConfig(env *config.Env) (Config, error) {
 		WalletAddr:      env.String("TRANSFER_WALLET_ADDR", "dns:///localhost:9081"),
 		DBMaxConns:      env.Int("TRANSFER_DB_MAX_CONNS", 10),
 		PublicKeyFile:   env.Required("TRANSFER_AUTH_PUBLIC_KEY_FILE"),
-		NATSURL:         env.String("TRANSFER_NATS_URL", "nats://localhost:4222"),
-		NATSReplicas:    env.Int("TRANSFER_NATS_REPLICAS", 1),
 		KafkaBrokers:    config.Parse(env, "TRANSFER_KAFKA_BROKERS", []string{"localhost:9092"}, kafkax.ParseBrokers),
 		KafkaReplicas:   env.Int("TRANSFER_KAFKA_REPLICAS", 1),
 		RedisURL:        env.String("TRANSFER_REDIS_URL", "redis://localhost:6379/0"),
@@ -73,9 +69,6 @@ func loadConfig(env *config.Env) (Config, error) {
 
 	if c.DBMaxConns < 1 || c.DBMaxConns > 100 {
 		env.Invalid("TRANSFER_DB_MAX_CONNS", "must be between 1 and 100")
-	}
-	if c.NATSReplicas < 1 || c.NATSReplicas > 5 {
-		env.Invalid("TRANSFER_NATS_REPLICAS", "must be between 1 and 5")
 	}
 	if c.KafkaReplicas < 1 || c.KafkaReplicas > 5 {
 		env.Invalid("TRANSFER_KAFKA_REPLICAS", "must be between 1 and 5")

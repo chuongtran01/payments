@@ -29,14 +29,12 @@ import (
 	"github.com/chuongtran01/payments/internal/platform/kafkax"
 	"github.com/chuongtran01/payments/internal/platform/logging"
 	"github.com/chuongtran01/payments/internal/platform/mtls"
-	"github.com/chuongtran01/payments/internal/platform/natsx"
 	"github.com/chuongtran01/payments/internal/platform/outbox"
 	"github.com/chuongtran01/payments/internal/platform/postgres"
 	"github.com/chuongtran01/payments/internal/platform/redis"
 	"github.com/chuongtran01/payments/internal/platform/telemetry"
 	"github.com/chuongtran01/payments/internal/wallet"
 	"github.com/chuongtran01/payments/internal/wallet/walletevents"
-	"github.com/nats-io/nats.go/jetstream"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"google.golang.org/grpc/credentials"
 	grpchealth "google.golang.org/grpc/health"
@@ -126,23 +124,7 @@ func main() {
 		logger.Info("connected to redis")
 	}
 
-	nc, err := natsx.Connect(cfg.NATSURL, "wallet", logger)
-	if err != nil {
-		logger.Error("connect to nats", "err", err)
-		os.Exit(1)
-	}
-	logger.Info("connected to nats", "url", nc.ConnectedUrl())
-	js, err := jetstream.New(nc)
-	if err != nil {
-		logger.Error("jetstream", "err", err)
-		os.Exit(1)
-	}
-	if err := natsx.EnsureStream(context.Background(), js, walletevents.StreamConfig(cfg.NATSReplicas)); err != nil {
-		logger.Error("create stream", "err", err)
-		os.Exit(1)
-	}
-
-	// Kafka too, while we move from NATS: the relay publishes to both.
+	// The relay publishes the outbox here. We make the topic: we publish to it.
 	kafka, err := kafkax.NewClient(cfg.KafkaBrokers, "wallet", logger)
 	if err != nil {
 		logger.Error("kafka client", "err", err)
@@ -274,7 +256,7 @@ func main() {
 	// it keeps publishing while the servers drain, and stops after them.
 	relayCtx, stopRelay := context.WithCancel(context.Background())
 	var relay sync.WaitGroup
-	relay.Go(func() { outbox.NewRelay(pool, js, kafka, walletevents.Topic, logger).Run(relayCtx) })
+	relay.Go(func() { outbox.NewRelay(pool, kafka, walletevents.Topic, logger).Run(relayCtx) })
 
 	go func() {
 		logger.Info("wallet service listening", "addr", srv.Addr)
@@ -337,12 +319,11 @@ func main() {
 	logger.Info("outbox relay stopped")
 
 	// Close the connections last: requests that were still finishing needed it
-	nc.Close()
 	kafka.Close()
 	pool.Close()
 	reports.Close()
 	rdb.Close()
-	logger.Info("nats, kafka, database pool and redis client closed")
+	logger.Info("kafka, database pool and redis client closed")
 	// Last, the spans still waiting in the batch, from everything that stopped.
 	if err := stopTracing(shutdownCtx); err != nil {
 		logger.Error("flush traces", "err", err)

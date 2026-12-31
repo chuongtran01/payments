@@ -214,7 +214,6 @@ func enqueue(ctx context.Context, q *transferdb.Queries, t Transfer) error {
 	}
 	return q.InsertOutboxEvent(ctx, transferdb.InsertOutboxEventParams{
 		EventID:      evt.ID,
-		Subject:      transferevents.Subject(typ),
 		Payload:      payload,
 		TraceContext: telemetry.Carry(ctx),
 	})

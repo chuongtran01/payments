@@ -23,8 +23,6 @@ type Config struct {
 	DBReportConns   int
 	RedisURL        string
 	PublicKeyFile   string
-	NATSURL         string
-	NATSReplicas    int
 	KafkaBrokers    []string
 	KafkaReplicas   int
 	FXQuoteTTL      time.Duration
@@ -50,8 +48,6 @@ func loadConfig(env *config.Env) (Config, error) {
 		DBReportConns:   env.Int("WALLET_DB_REPORT_CONNS", 2),
 		RedisURL:        env.String("WALLET_REDIS_URL", "redis://localhost:6379/0"),
 		PublicKeyFile:   env.Required("WALLET_AUTH_PUBLIC_KEY_FILE"),
-		NATSURL:         env.String("WALLET_NATS_URL", "nats://localhost:4222"),
-		NATSReplicas:    env.Int("WALLET_NATS_REPLICAS", 1),
 		KafkaBrokers:    config.Parse(env, "WALLET_KAFKA_BROKERS", []string{"localhost:9092"}, kafkax.ParseBrokers),
 		KafkaReplicas:   env.Int("WALLET_KAFKA_REPLICAS", 1),
 		FXQuoteTTL:      env.Duration("WALLET_FX_QUOTE_TTL", 30*time.Second),
@@ -72,9 +68,6 @@ func loadConfig(env *config.Env) (Config, error) {
 	}
 	if c.DBReportConns < 1 || c.DBReportConns > c.DBMaxConns {
 		env.Invalid("WALLET_DB_REPORT_CONNS", "must be between 1 and DB_MAX_CONNS")
-	}
-	if c.NATSReplicas < 1 || c.NATSReplicas > 5 {
-		env.Invalid("WALLET_NATS_REPLICAS", "must be between 1 and 5")
 	}
 	if c.KafkaReplicas < 1 || c.KafkaReplicas > 5 {
 		env.Invalid("WALLET_KAFKA_REPLICAS", "must be between 1 and 5")

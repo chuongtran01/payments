@@ -24,7 +24,6 @@ import (
 	"github.com/chuongtran01/payments/internal/platform/kafkax"
 	"github.com/chuongtran01/payments/internal/platform/logging"
 	"github.com/chuongtran01/payments/internal/platform/mtls"
-	"github.com/chuongtran01/payments/internal/platform/natsx"
 	"github.com/chuongtran01/payments/internal/platform/outbox"
 	"github.com/chuongtran01/payments/internal/platform/postgres"
 	"github.com/chuongtran01/payments/internal/platform/redis"
@@ -33,7 +32,6 @@ import (
 	"github.com/chuongtran01/payments/internal/transfer/risk"
 	"github.com/chuongtran01/payments/internal/transfer/transferevents"
 	"github.com/chuongtran01/payments/internal/wallet/walletclient"
-	"github.com/nats-io/nats.go/jetstream"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"google.golang.org/grpc/credentials"
 )
@@ -102,25 +100,7 @@ func main() {
 	outbox.RegisterMetrics(pool)
 	postgres.RegisterMetrics("main", pool)
 
-	nc, err := natsx.Connect(cfg.NATSURL, "transfer", logger)
-	if err != nil {
-		logger.Error("connect to nats", "err", err)
-		os.Exit(1)
-	}
-	logger.Info("connected to nats", "url", nc.ConnectedUrl())
-	js, err := jetstream.New(nc)
-	if err != nil {
-		logger.Error("jetstream", "err", err)
-		os.Exit(1)
-	}
-
-	stream := transferevents.StreamConfig(cfg.NATSReplicas)
-	if err := natsx.EnsureStream(context.Background(), js, stream); err != nil {
-		logger.Error("create stream", "err", err)
-		os.Exit(1)
-	}
-
-	// Kafka too, while we move from NATS: the relay publishes to both.
+	// The relay publishes the outbox here. We make the topic: we publish to it.
 	kafka, err := kafkax.NewClient(cfg.KafkaBrokers, "transfer", logger)
 	if err != nil {
 		logger.Error("kafka client", "err", err)
@@ -233,7 +213,7 @@ func main() {
 
 	var orch, relay sync.WaitGroup
 	orch.Go(func() { orchestrator.Run(orchCtx) })
-	relay.Go(func() { outbox.NewRelay(pool, js, kafka, transferevents.Topic, logger).Run(relayCtx) })
+	relay.Go(func() { outbox.NewRelay(pool, kafka, transferevents.Topic, logger).Run(relayCtx) })
 
 	go func() {
 		logger.Info("transfer service listening", "addr", srv.Addr)
@@ -279,10 +259,9 @@ func main() {
 
 	wallet.Close()
 	rdb.Close()
-	nc.Close()
 	kafka.Close()
 	pool.Close()
-	logger.Info("wallet client, redis, nats, kafka and database pool closed")
+	logger.Info("wallet client, redis, kafka and database pool closed")
 	// Last, the spans still waiting in the batch, from everything that stopped.
 	if err := stopTracing(shutdownCtx); err != nil {
 		logger.Error("flush traces", "err", err)

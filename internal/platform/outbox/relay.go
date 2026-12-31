@@ -9,13 +9,10 @@ import (
 	"time"
 
 	"github.com/chuongtran01/payments/internal/platform/kafkax"
-	"github.com/chuongtran01/payments/internal/platform/natsx"
 	"github.com/chuongtran01/payments/internal/platform/telemetry"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/nats-io/nats.go"
-	"github.com/nats-io/nats.go/jetstream"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
@@ -24,12 +21,10 @@ import (
 
 var tracer = otel.Tracer("github.com/chuongtran01/payments/internal/platform/outbox")
 
-// Relay publishes a service's outbox. While we move from NATS to Kafka, it
-// publishes every event to both, to JetStream on the event's subject and to
-// the service's Kafka topic, and marks it published once both have it.
+// Relay publishes a service's outbox to its Kafka topic, and marks each event
+// published once the broker has it.
 type Relay struct {
 	pool      *pgxpool.Pool
-	js        jetstream.JetStream
 	kafka     *kgo.Client
 	topic     string
 	logger    *slog.Logger
@@ -41,10 +36,9 @@ type Relay struct {
 	PublishTimeout time.Duration
 }
 
-func NewRelay(pool *pgxpool.Pool, js jetstream.JetStream, kafka *kgo.Client, topic string, logger *slog.Logger) *Relay {
+func NewRelay(pool *pgxpool.Pool, kafka *kgo.Client, topic string, logger *slog.Logger) *Relay {
 	return &Relay{
 		pool:           pool,
-		js:             js,
 		kafka:          kafka,
 		topic:          topic,
 		logger:         logger,
@@ -57,7 +51,6 @@ func NewRelay(pool *pgxpool.Pool, js jetstream.JetStream, kafka *kgo.Client, top
 type message struct {
 	Seq          int64
 	EventID      uuid.UUID
-	Subject      string
 	Payload      []byte
 	TraceContext propagation.MapCarrier
 }
@@ -73,7 +66,7 @@ func (r *Relay) PublishBatch(ctx context.Context) (int, error) {
 	// another relay has locked, so several instances share the work, and
 	// never publish the same rows at the same time.
 	rows, _ := tx.Query(ctx, `
-		SELECT seq, event_id, subject, payload, trace_context FROM outbox
+		SELECT seq, event_id, payload, trace_context FROM outbox
 		WHERE published_at IS NULL
 		ORDER BY seq
 		LIMIT $1
@@ -108,30 +101,19 @@ func (r *Relay) PublishBatch(ctx context.Context) (int, error) {
 	return len(published), pubErr
 }
 
-// publish sends m to JetStream and to Kafka, in a span that continues the
-// trace m was written in, and passes that trace on in the headers.
+// publish sends m to Kafka, in a span that continues the trace m was written
+// in, and passes that trace on in the headers.
 //
-// If Kafka fails after JetStream took it, the event is published again later:
-// JetStream drops the repeat by its Nats-Msg-Id. Kafka keeps any repeat, so a
-// consumer skips an event-id it has seen.
+// An event published, then not marked (the relay crashed in between), is
+// published again: Kafka keeps the repeat, so a consumer skips an event-id it
+// has seen.
 func (r *Relay) publish(ctx context.Context, m message) error {
 	ctx, span := tracer.Start(
 		telemetry.Extract(ctx, m.TraceContext),
-		"publish "+m.Subject,
+		"publish "+r.topic,
 		trace.WithSpanKind(trace.SpanKindProducer),
 	)
 	defer span.End()
-
-	msg := &nats.Msg{
-		Subject: m.Subject,
-		Data:    m.Payload,
-		Header:  nats.Header{},
-	}
-	telemetry.Inject(ctx, natsx.HeaderCarrier{Header: msg.Header})
-
-	if _, err := r.js.PublishMsg(ctx, msg, jetstream.WithMsgID(m.EventID.String())); err != nil {
-		return fmt.Errorf("outbox: publish %s: %w", m.EventID, err)
-	}
 
 	// ProduceSync waits until the broker has the record, on every in-sync
 	// copy: only then may the row be marked published.
