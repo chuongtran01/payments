@@ -7,13 +7,16 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/nats-io/nats.go/jetstream"
+	"github.com/twmb/franz-go/pkg/kadm"
 )
 
-// A checker looks at the system from the inside: the wallet's and transfer service's DB, and NATS
+// A checker looks at the system from the inside: the wallet's and transfer
+// service's DBs, and Kafka.
 type checker struct {
 	wallet, transfer *pgxpool.Pool
-	js               jetstream.JetStream
+	adm              *kadm.Client
+	// began is where each partition ended when the game day began.
+	began kadm.ListedOffsets
 }
 
 // A status is where things stand right now: our transfers, by state, and the events still waiting in an outbox

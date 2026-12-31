@@ -18,11 +18,11 @@ docker compose start transfer
 echo "the transfer service is back"
 
 sleep 10
-echo "NATS goes down"
-docker compose stop nats
+echo "Kafka goes down"
+docker compose stop kafka
 sleep 30
-docker compose start nats
-echo "NATS is back"
+docker compose start kafka
+echo "Kafka is back"
 
 sleep 10
 echo "the network to the wallet slows down"

@@ -61,7 +61,7 @@ Register, log in and opening a wallet have no idempotency of their own, and don'
 | --- | --- | --- |
 | the wallet is killed | 15 s | sagas retry their steps until it's back |
 | the transfer service is killed | 10 s | in-flight sagas resume from the database after it restarts |
-| NATS stops | 30 s | events wait in the outboxes, then go |
+| Kafka stops | 30 s | events wait in the outboxes, then go |
 | 2.5 s latency to the wallet | 20 s | timeouts that may have worked: idempotent steps |
 | the network to the wallet is cut | 15 s | calls that hang, not fail |
 | Postgres restarts | | every service's pool reconnects |
@@ -74,7 +74,7 @@ Register, log in and opening a wallet have no idempotency of their own, and don'
 | no transfer stuck | every saga ended: `completed`, `failed` or `reversed` |
 | the ledger agrees with every saga | a completed transfer's hold was captured to its receiver; a reversed one's released to its sender; a failed one held nothing; amounts match |
 | every balance matches its transfers | each wallet holds its deposit plus and minus its completed transfers; the total is what was deposited |
-| every event delivered | outboxes empty, no message waiting for a consumer in NATS |
+| every event delivered | outboxes empty, and the notification and webhook consumer groups have handled every event since the game day began: in each partition, their committed offset is at the end |
 | the reconciliation finds nothing | the wallet's own ledger checks, run once more after everything settled |
 
 The first four compare two sources that could disagree: the API with the transfer database, the transfer database with the wallet's, balances with transfers. A fault that makes a step happen twice, or not at all, shows up as a mismatch.

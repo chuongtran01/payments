@@ -6,28 +6,63 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/chuongtran01/payments/internal/notification"
+	"github.com/chuongtran01/payments/internal/transfer/transferevents"
+	"github.com/chuongtran01/payments/internal/wallet/walletevents"
+	"github.com/chuongtran01/payments/internal/webhook"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/twmb/franz-go/pkg/kadm"
 )
 
-// backlog counts the consumers on every stream, and the messages they haven't acknowledged yet.
+// groups are the services' consumer groups, and the topics each reads: every
+// event on them must be handled before the system has settled.
+var groups = map[string][]string{
+	notification.Group: {transferevents.Topic, walletevents.Topic},
+	webhook.Group:      {transferevents.Topic},
+}
+
+// endOffsets is the end of each partition of the services' topics: the offset
+// the next event there will get.
+func endOffsets(ctx context.Context, adm *kadm.Client) (kadm.ListedOffsets, error) {
+	ends, err := adm.ListEndOffsets(ctx, transferevents.Topic, walletevents.Topic)
+	if err == nil {
+		err = ends.Error()
+	}
+	return ends, err
+}
+
+// backlog counts the members of the services' consumer groups, and the events
+// they haven't handled yet: in each partition of each topic a group reads,
+// from its committed offset to the end. A group with no commit in a partition
+// counts from where that partition ended when the game day began: the groups
+// start at the end, so older events aren't theirs to handle.
 func (c *checker) backlog(ctx context.Context) (consumers, pending int, err error) {
-	streams := c.js.StreamNames(ctx)
-	for name := range streams.Name() {
-		stream, err := c.js.Stream(ctx, name)
+	ends, err := endOffsets(ctx, c.adm)
+	if err != nil {
+		return 0, 0, fmt.Errorf("end offsets: %w", err)
+	}
+	for group, topics := range groups {
+		described, err := c.adm.DescribeGroups(ctx, group)
 		if err != nil {
-			return 0, 0, fmt.Errorf("stream %s: %w", name, err)
+			return 0, 0, fmt.Errorf("describe %s: %w", group, err)
 		}
-		infos := stream.ListConsumers(ctx)
-		for info := range infos.Info() {
-			consumers++
-			pending += int(info.NumPending) + info.NumAckPending
+		consumers += len(described[group].Members)
+		commits, err := c.adm.FetchOffsets(ctx, group)
+		if err != nil {
+			return 0, 0, fmt.Errorf("offsets of %s: %w", group, err)
 		}
-		if err := infos.Err(); err != nil {
-			return 0, 0, fmt.Errorf("consumer of %s: %w", name, err)
+		for _, topic := range topics {
+			for partition, end := range ends[topic] {
+				from := c.began[topic][partition].Offset
+				if commit, ok := commits.Lookup(topic, partition); ok && commit.Err == nil && commit.At >= 0 {
+					from = commit.At
+				}
+				pending += int(max(0, end.Offset-from))
+			}
 		}
 	}
-	return consumers, pending, streams.Err()
+	return consumers, pending, nil
 }
 
 // A verdict is one invariant: what it promises, whether it held, and the
@@ -198,7 +233,7 @@ func delivered(outbox, consumers, pending int) verdict {
 	return verdict{
 		ok:      outbox == 0 && pending == 0,
 		promise: "every event delivered",
-		detail:  fmt.Sprintf("%d in outboxes · %d consumers · %d pending", outbox, consumers, pending),
+		detail:  fmt.Sprintf("%d in outboxes · %d consumers · %d not yet handled", outbox, consumers, pending),
 	}
 }
 

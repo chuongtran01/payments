@@ -5,21 +5,25 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"os/signal"
 	"sync"
 	"time"
 
+	"github.com/chuongtran01/payments/internal/platform/kafkax"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/nats-io/nats.go"
-	"github.com/nats-io/nats.go/jetstream"
+	"github.com/twmb/franz-go/pkg/kadm"
 )
 
 const (
 	walletDB   = "postgres://payments:payments@localhost:5432/wallet?sslmode=disable"
 	transferDB = "postgres://payments:payments@localhost:5432/transfer?sslmode=disable"
 )
+
+// kafkaBrokers is Compose's broker, as the host sees it.
+var kafkaBrokers = []string{"localhost:9092"}
 
 // deposit is what each customer starts with: $50, in cents.
 const deposit = 5000
@@ -138,7 +142,8 @@ func (g *gameDay) run(ctx context.Context) (bool, error) {
 	return scoreboard(append(verdicts, events, rec)), nil
 }
 
-// connect opens pools on the wallet's and transfer service's DBs, and connects to NATS
+// connect opens pools on the wallet's and transfer service's DBs, connects to
+// Kafka, and notes where its partitions end: what's after is the game day's.
 func connect(ctx context.Context) (*checker, error) {
 	wallet, err := pgxpool.New(ctx, walletDB)
 	if err != nil {
@@ -150,19 +155,21 @@ func connect(ctx context.Context) (*checker, error) {
 		return nil, err
 	}
 
-	nc, err := nats.Connect(nats.DefaultURL, nats.MaxReconnects(-1))
+	cl, err := kafkax.NewClient(kafkaBrokers, "chaos", slog.New(slog.DiscardHandler))
 	if err != nil {
 		return nil, err
 	}
-	js, err := jetstream.New(nc)
+	adm := kadm.NewClient(cl)
+	began, err := endOffsets(ctx, adm)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("kafka: %w", err)
 	}
 
 	return &checker{
 		wallet:   wallet,
 		transfer: transfer,
-		js:       js,
+		adm:      adm,
+		began:    began,
 	}, nil
 }
 
