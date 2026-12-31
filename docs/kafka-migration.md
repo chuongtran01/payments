@@ -55,6 +55,9 @@ The client is `twmb/franz-go`: pure Go, with consumer groups, an idempotent prod
 - **`internal/platform/kafkax`** (new, replaces `natsx`): connect, create topics if missing, wait for a topic, a header carrier for OpenTelemetry, a health check for `/readyz`.
 - **Outbox relay** (`internal/platform/outbox/relay.go`) — done: it publishes every event to **both** NATS and Kafka until every consumer reads Kafka, and marks a row published once both have it. Each service's outbox feeds one topic (`wallet.events`, `transfer.events`). The record's key is the event envelope's `aggregate_id` (the wallet, or the transfer), its headers `event-id`, `event-type` and the trace context. `ProduceSync` waits for the broker's ack, each send bounded by `PublishTimeout` (10 s), so a Kafka outage can't hold the batch's transaction open. A repeat after a crash is dropped by NATS but kept by Kafka: consumers skip an `event-id` they've seen.
 - **Consumers**: rewrite `internal/notification/consume.go`, `internal/webhook/fanout.go` and `cmd/eventlog` on a consumer group loop, with the retry steps above. The handlers that do the work stay as they are.
+    - `cmd/eventlog` — done: group `eventlog` on `wallet.events`, starting at the first record when it has no offset, committing after each batch is printed. Two things to carry over to the others:
+        - With `BlockRebalanceOnPoll`, call `AllowRebalance` before `Close`: leaving the group is a rebalance, and `Close` would wait for it forever.
+        - A member that's killed, not closed, stays in the group until its session times out (45 s), and every rebalance waits for it meanwhile. Shut consumers down cleanly.
 - **Event packages** (`walletevents`, `transferevents`): a topic name and a message key instead of subjects and a `StreamConfig`.
 - **Chaos tool** (`cmd/chaos/status.go`): consumer lag from the admin API instead of JetStream consumer info.
 - **Config**: each service's `*_NATS_URL` becomes `*_KAFKA_BROKERS`.
