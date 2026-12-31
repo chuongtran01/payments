@@ -13,6 +13,7 @@ import (
 	pg "github.com/chuongtran01/payments/internal/platform/postgres"
 	"github.com/testcontainers/testcontainers-go"
 	tclog "github.com/testcontainers/testcontainers-go/log"
+	"github.com/testcontainers/testcontainers-go/modules/kafka"
 	"github.com/testcontainers/testcontainers-go/modules/nats"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/modules/redis"
@@ -22,6 +23,9 @@ const (
 	postgresImage = "postgres:17-alpine"
 	natsImage     = "nats:2.11-alpine"
 	redisImage    = "redis:8-alpine"
+	// testcontainers' Kafka module runs Confluent's image, not apache/kafka:
+	// Confluent Platform 8.2 is Kafka 4.2, as in Compose.
+	kafkaImage = "confluentinc/confluent-local:8.2.0"
 )
 
 type Kit struct {
@@ -109,6 +113,22 @@ func (k *Kit) NATS() string {
 	url, err := c.ConnectionString(k.ctx)
 	k.err = err
 	return url
+}
+
+// Kafka starts a broker, and returns its addresses.
+func (k *Kit) Kafka() []string {
+	if k.err != nil {
+		return nil
+	}
+
+	c, err := kafka.Run(k.ctx, kafkaImage)
+	if !k.keep(c, err) {
+		return nil
+	}
+
+	brokers, err := c.Brokers(k.ctx)
+	k.err = err
+	return brokers
 }
 
 func (k *Kit) Redis() string {
