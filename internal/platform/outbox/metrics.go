@@ -12,7 +12,7 @@ import (
 
 // RegisterMetrics reports the outbox's backlog to Prometheus, fresh at every
 // scrape: how many events wait to be published, and how long the oldest has
-// waited. A growing lag means the relay is stuck, or NATS is down.
+// waited. A growing lag means the relay is stuck, or Kafka is down.
 func RegisterMetrics(pool *pgxpool.Pool) {
 	query := func(sql string) func() float64 {
 		return func() float64 {

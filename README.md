@@ -1,6 +1,6 @@
 # payments
 
-A payments backend in Go, built as a set of small services: users sign up, open wallets, deposit money and pay each other, and their own servers hear about it by webhook. Money moves through a double-entry ledger, transfers run as sagas, and events go out through a transactional outbox to NATS JetStream.
+A payments backend in Go, built as a set of small services: users sign up, open wallets, deposit money and pay each other, and their own servers hear about it by webhook. Money moves through a double-entry ledger, transfers run as sagas, and events go out through a transactional outbox to Kafka.
 
 ## Services
 
@@ -21,7 +21,7 @@ Each service owns its own Postgres database (`wallet`, `auth`, `transfer`, `noti
 - **Holds**: a transfer first holds the sender's money in a system account, then captures it to the receiver or releases it back. A hold is placed only in a wallet its user owns, and a capture re-reads the receiver under lock, so a wallet frozen meanwhile isn't paid.
 - **Sagas**: transfers follow a state machine (`pending → funds_held → completed`, or `in_review` while a person decides, or `failed` / `compensating → reversed`). See [docs/transfer-state-machine.md](docs/transfer-state-machine.md).
 - **Risk check**: before the hold, rules score each transfer allow, review or deny (any deny wins). Velocity, how many transfers and how much a user sent lately, comes from one Lua script in Redis, so concurrent transfers count atomically. A reviewed transfer waits in `in_review` with its money held, until a person approves or rejects it, or 24 h pass and it's rejected. Every decision is logged in `risk_decisions`. Rules in [docs/transfer-state-machine.md](docs/transfer-state-machine.md#risk-rules).
-- **Transactional outbox**: events are written in the same DB transaction as the change, then relayed to NATS: at least once, so JetStream drops repeats by event ID and consumers skip what they've done. See [docs/events.md](docs/events.md).
+- **Transactional outbox**: events are written in the same DB transaction as the change, then relayed to Kafka, keyed by wallet or transfer so each one's events stay in order: at least once, so consumers skip an event ID they've handled. See [docs/events.md](docs/events.md).
 - **Idempotency**: an `Idempotency-Key` on deposits, conversions and transfers, backed by Postgres and Redis: a retry gets the first response back, and the money moves once. A hold's ID is its transfer's, so the saga can retry every step.
 - **Webhooks**: one delivery row per event per endpoint is both the work queue and the delivery log. Workers claim due rows with `FOR UPDATE SKIP LOCKED` and a one-minute lease, sign them the [Standard Webhooks](https://www.standardwebhooks.com/) way (HMAC-SHA256, `whsec_` secrets), and retry failures with backoff and jitter until they give up; users can replay. Endpoints can't point inside our network: the URL is checked when registered, and every connection's address after DNS. See [docs/webhooks.md](docs/webhooks.md).
 - **Currency conversion**: a quote prices it, exactly (rates in integer ten-billionths, `math/big`, one rounding, never in the user's favour), and is spent once. The conversion posts through the house's `fx` account in each currency, so each currency balances on its own. See [docs/fx.md](docs/fx.md).
@@ -31,12 +31,12 @@ Each service owns its own Postgres database (`wallet`, `auth`, `transfer`, `noti
 - **Scheduled jobs**: replicas campaign for a Postgres advisory lock; the leader runs the jobs, and `UNIQUE (job, slot)` in `job_runs` makes each slot run once. See [docs/scheduled-jobs.md](docs/scheduled-jobs.md).
 - **Reconciliation**: every night the wallet checks its ledger's invariants, in one snapshot: debits equal credits overall and in each transaction, no wallet overdrawn, the holds account matching the open holds, the outbox keeping up. Findings go to `job_runs`, the log, and a Grafana panel that turns red; `make reconciliation` lists them.
 - **Statements**: a wallet's entries for a period stream out as CSV, a page at a time from one snapshot, with a running balance. An error after the first bytes drops the connection, so a statement is never silently short. Text that would run as a spreadsheet formula is escaped. Finance gets a trial balance per currency, on an internal route.
-- **Observability**: OpenTelemetry traces across HTTP, gRPC, Postgres, the outbox and NATS (Jaeger); Prometheus metrics; a provisioned Grafana dashboard; JSON logs carrying each trace's ID. See [docs/observability.md](docs/observability.md).
-- **Kubernetes**: a Helm chart runs each service as two replicas on different nodes, rolled one pod at a time, migrated first by an init container, with keys and certificates mounted from Secrets. gRPC to the wallet balances over every pod through a headless Service; the wallet autoscales on CPU; only our pods may reach Postgres, Redis and NATS. It runs locally in kind. See [docs/kubernetes.md](docs/kubernetes.md).
+- **Observability**: OpenTelemetry traces across HTTP, gRPC, Postgres, the outbox and Kafka (Jaeger); Prometheus metrics; a provisioned Grafana dashboard; JSON logs carrying each trace's ID. See [docs/observability.md](docs/observability.md).
+- **Kubernetes**: a Helm chart runs each service as two replicas on different nodes, rolled one pod at a time, migrated first by an init container, with keys and certificates mounted from Secrets. gRPC to the wallet balances over every pod through a headless Service; the wallet autoscales on CPU; only our pods may reach Postgres, Redis and Kafka. It runs locally in kind. See [docs/kubernetes.md](docs/kubernetes.md).
 
 ## Stack
 
-Go · PostgreSQL · Redis · NATS JetStream · gRPC/protobuf (buf) · sqlc · golang-migrate · OpenTelemetry · Prometheus · Grafana · Jaeger · Mailpit · Kubernetes (kind) · Helm
+Go · PostgreSQL · Redis · Kafka · gRPC/protobuf (buf) · sqlc · golang-migrate · OpenTelemetry · Prometheus · Grafana · Jaeger · Mailpit · Kubernetes (kind) · Helm
 
 ## Getting started
 
@@ -56,7 +56,7 @@ docker compose --profile app up -d --build --wait
 Or only the infrastructure in Docker, and the services from source:
 
 ```sh
-docker compose up -d          # Postgres, Redis, NATS, Kafka, Mailpit, Jaeger, Prometheus, Grafana
+docker compose up -d          # Postgres, Redis, Kafka, Mailpit, Jaeger, Prometheus, Grafana
 
 for s in wallet auth transfer notification webhook; do make migrate-up SERVICE=$s; done
 
@@ -140,7 +140,7 @@ make reconciliation          # what the last ledger reconciliation found
 
 CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on every pull request and push to main: `go vet`, staticcheck and buf lint (with breaking-change checks on pull requests), the unit and race tests, and the load test against the whole stack in Compose. Only then does it build each service's image, and push it to GHCR from main. More in [docs/build-and-ci.md](docs/build-and-ci.md).
 
-`make chaos-up`, then `go run ./cmd/chaos -faults chaos/gameday.sh`, runs a game day: transfers while services crash, NATS stops and the network to the wallet slows and breaks, then checks that every cent is where it should be. See [docs/chaos.md](docs/chaos.md).
+`make chaos-up`, then `go run ./cmd/chaos -faults chaos/gameday.sh`, runs a game day: transfers while services crash, Kafka stops and the network to the wallet slows and breaks, then checks that every cent is where it should be. See [docs/chaos.md](docs/chaos.md).
 
 Integration tests need only Docker running, not `docker compose`. The load test needs every service up, and the gateway's IP limit raised for its setup: `GATEWAY_IP_LIMIT=1000 make run-gateway`. Fuzz the cursor decoder with `go test -short -run '^$' -fuzz FuzzDecodeCursor -fuzztime 30s ./internal/wallet`. More in [docs/testing.md](docs/testing.md).
 

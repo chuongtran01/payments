@@ -57,22 +57,7 @@ services:
       timeout: 3s
       retries: 10
 
-  nats:
-    image: nats:2.11-alpine
-    container_name: payments-nats
-    command: [ "-js", "-m", "8222" ]
-    ports:
-      - "4222:4222"
-      - "8222:8222"
-    # Healthy once Jetstream is up
-    healthcheck:
-      test: [ "CMD", "wget", "-q", "--spider", "http://localhost:8222/healthz?js-enabled-only=true" ]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-
   # Kafka, one broker in KRaft mode: it is its own controller, no ZooKeeper.
-  # Next to NATS until the services move over (docs/kafka-migration.md).
   # Two listeners: kafka:9092 for containers, localhost:9092 for the host.
   kafka:
     image: apache/kafka:4.2.0

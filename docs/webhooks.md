@@ -4,7 +4,7 @@ Users register a URL; their servers are told when their transfers finish.
 
 ```mermaid
 flowchart LR
-    T[transfer] -- outbox --> N[(NATS)]
+    T[transfer] -- outbox --> N[(Kafka)]
     N --> F[FanOut]
     F -- one row per endpoint --> D[(webhook_deliveries)]
     D -- ClaimDue --> W[Worker]
@@ -12,10 +12,10 @@ flowchart LR
     W -- RecordAttempt --> D
 ```
 
-- **FanOut** consumes `transfer.events.>` and inserts a delivery for each of the
-  user's endpoints that wants the event type. No HTTP here, so a slow receiver
-  never holds up the stream. `UNIQUE (endpoint_id, event_id)` absorbs NATS
-  redeliveries. Only events after an endpoint exists are delivered.
+- **FanOut** reads `transfer.events`, as consumer group `webhook-fanout`, and
+  inserts a delivery for each of the user's endpoints that wants the event type.
+  No HTTP here, so a slow receiver never holds up a partition.
+  `UNIQUE (endpoint_id, event_id)` absorbs events read again. Only events after an endpoint exists are delivered.
 - **The table is the queue** and the delivery log.
 - **Workers** claim up to 20 `pending`, due rows with `FOR UPDATE SKIP LOCKED`,
   pushing `next_attempt_at` a minute ahead: a lease. A worker that dies only

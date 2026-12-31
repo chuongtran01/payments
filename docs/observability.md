@@ -26,7 +26,7 @@ A trace ID ties them together: every log line written inside a request carries i
 | HTTP out | `otelhttp.NewTransport` | one per call; the gateway's proxy, notification calling auth |
 | gRPC | `otelgrpc` stats handlers, client and server | one per call, gateway and transfer to wallet |
 | Postgres | `postgres.queryTracer`, a pgx tracer | one per query inside a trace, named for the statement; the SQL but never its arguments |
-| Outbox and NATS | `outbox`, with `telemetry.Carry` and `Extract` | `publish` (producer), then `process` (consumer) in the service that receives it |
+| Outbox and Kafka | `outbox`, with `telemetry.Carry` and `Extract`, the context in the record's headers | `publish` (producer), then `process` (consumer) in the service that receives it |
 | Saga | `transfer` | `saga`, a step of a transfer, with `transfer.id` |
 | Fan-out and email | `notification`, `webhook` | `fan out`, `smtp send` |
 
@@ -34,7 +34,7 @@ The gateway is the public edge: it starts a new trace for every request, whateve
 
 ### Across the outbox and the saga
 
-Some work happens after its request has answered. An event is written to the outbox in the request's transaction, and the relay publishes it later; a transfer's saga runs its steps in the background. `telemetry.Carry` keeps the request's trace context with the row, the outbox row or the transfer, and `telemetry.Extract` continues the trace from it. The relay puts it in the NATS message's headers, and notification and webhook continue from those. So a transfer's trace runs from the HTTP request through the saga, the wallet, the outbox, NATS, and the email it ends in.
+Some work happens after its request has answered. An event is written to the outbox in the request's transaction, and the relay publishes it later; a transfer's saga runs its steps in the background. `telemetry.Carry` keeps the request's trace context with the row, the outbox row or the transfer, and `telemetry.Extract` continues the trace from it. The relay puts it in the Kafka record's headers, and notification and webhook continue from those. So a transfer's trace runs from the HTTP request through the saga, the wallet, the outbox, NATS, and the email it ends in.
 
 Polling, like the relay looking for rows, isn't part of any trace, so its queries record nothing.
 

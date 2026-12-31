@@ -14,14 +14,12 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	tclog "github.com/testcontainers/testcontainers-go/log"
 	"github.com/testcontainers/testcontainers-go/modules/kafka"
-	"github.com/testcontainers/testcontainers-go/modules/nats"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/modules/redis"
 )
 
 const (
 	postgresImage = "postgres:17-alpine"
-	natsImage     = "nats:2.11-alpine"
 	redisImage    = "redis:8-alpine"
 	// testcontainers' Kafka module runs Confluent's image, not apache/kafka:
 	// Confluent Platform 8.2 is Kafka 4.2, as in Compose.
@@ -98,21 +96,6 @@ func (k *Kit) Postgres(service string) string {
 	owner.User = url.UserPassword(service+"_owner", service+"_owner")
 	_, k.err = pg.Migrate(owner.String(), db.Migrations(service))
 	return u.String()
-}
-
-func (k *Kit) NATS() string {
-	if k.err != nil {
-		return ""
-	}
-
-	c, err := nats.Run(k.ctx, natsImage)
-	if !k.keep(c, err) {
-		return ""
-	}
-
-	url, err := c.ConnectionString(k.ctx)
-	k.err = err
-	return url
 }
 
 // Kafka starts a broker, and returns its addresses.

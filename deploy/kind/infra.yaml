@@ -1,4 +1,4 @@
-# What our services need, for a laptop: Postgres, Redis, NATS, and Mailpit, one of each. In PROD: a managed DB, or an operator
+# What our services need, for a laptop: Postgres, Redis, Kafka, and Mailpit, one of each. In PROD: a managed DB, or an operator
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -78,45 +78,7 @@ spec:
   selector: { app: redis }
   ports: [{ port: 6379 }]
 ---
-apiVersion: apps/v1
-kind: StatefulSet
-metadata:
-  name: nats
-spec:
-  serviceName: nats
-  replicas: 1
-  selector:
-    matchLabels: { app: nats }
-  template:
-    metadata:
-      labels: { app: nats }
-    spec:
-      containers:
-        - name: nats
-          image: nats:2.11-alpine
-          args: ["-js", "-sd", "/data", "-m", "8222"]
-          ports: [{ containerPort: 4222 }, { containerPort: 8222 }]
-          readinessProbe:
-            httpGet: { path: "/healthz?js-enabled-only=true", port: 8222 }
-          volumeMounts:
-            - { name: data, mountPath: /data }
-  volumeClaimTemplates:
-    - metadata: { name: data }
-      spec:
-        {
-          accessModes: [ReadWriteOnce],
-          resources: { requests: { storage: 1Gi } },
-        }
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: nats
-spec:
-  selector: { app: nats }
-  ports: [{ port: 4222 }]
----
-# Kafka, one broker in KRaft mode, next to NATS until the services move over.
+# Kafka, one broker in KRaft mode: it is its own controller, no ZooKeeper.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -200,7 +162,7 @@ spec:
   selector: { app: mailpit }
   ports: [{ name: smtp, port: 1025 }, { name: web, port: 8025 }]
 ---
-# Postgres, Redis, NATS and Kafka take connections only from our services' pods:
+# Postgres, Redis and Kafka take connections only from our services' pods:
 # anything else in the cluster is turned away by the network itself.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -209,7 +171,7 @@ metadata:
 spec:
   podSelector:
     matchExpressions:
-      - { key: app, operator: In, values: [postgres, redis, nats, kafka] }
+      - { key: app, operator: In, values: [postgres, redis, kafka] }
   policyTypes: [Ingress]
   ingress:
     - from:

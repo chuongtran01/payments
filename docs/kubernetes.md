@@ -15,7 +15,7 @@ flowchart TD
         ns["4 · namespace payments<br/>and make it the default"]
         sec["5 · make k8s-secrets<br/>13 Secrets"]
         cm["6 · configmap postgres-init<br/>deploy/postgres"]
-        infra["7 · kubectl apply infra.yaml<br/>Postgres, Redis, NATS, Mailpit"]
+        infra["7 · kubectl apply infra.yaml<br/>Postgres, Redis, Kafka, Mailpit"]
         helm["8 · make images deploy<br/>our 6 services"]
     end
     keys --> sec
@@ -29,7 +29,7 @@ flowchart TD
 4. **`kubectl create namespace payments`**, then **`kubectl config set-context --current --namespace payments`**: a folder for everything of ours, made the default.
 5. **`make k8s-secrets`**: copies steps 1 and 2's files, and the database URLs, into Secrets.
 6. **`kubectl create configmap postgres-init --from-file=deploy/postgres`**: the SQL that creates the roles and databases step 5's URLs use. Before step 7, or Postgres waits for it.
-7. **`kubectl apply -f deploy/kind/infra.yaml`**: Postgres, Redis, NATS and Mailpit, each behind a Service.
+7. **`kubectl apply -f deploy/kind/infra.yaml`**: Postgres, Redis, Kafka and Mailpit, each behind a Service.
 8. **`make images deploy`**: builds our images, loads them into kind, and installs the chart.
 
 ## The cluster
@@ -82,21 +82,21 @@ In production nothing comes from a laptop: External Secrets Operator creates the
 | | Runs as | Why |
 | --- | --- | --- |
 | Postgres | StatefulSet, 2 Gi disk | its data must survive the pod |
-| NATS | StatefulSet, 1 Gi disk | so must the stream |
+| Kafka | StatefulSet, 1 Gi disk | so must the topics |
 | Redis | Deployment | a cache and counters: losing them is fine |
 | Mailpit | Deployment | a test inbox |
 
-A **Deployment**'s pods are interchangeable: random names, no disk. A **StatefulSet**'s keep a fixed name, `postgres-0`, and a disk that outlives the pod. Our services are Deployments: their state is in Postgres and NATS.
+A **Deployment**'s pods are interchangeable: random names, no disk. A **StatefulSet**'s keep a fixed name, `postgres-0`, and a disk that outlives the pod. Our services are Deployments: their state is in Postgres and Kafka.
 
 A **Service** is a fixed name in front of whichever pods match its selector and are ready. Pods get new IPs; `postgres:5432` always works.
 
 ### Who may connect
 
-A **NetworkPolicy** at the end of `infra.yaml`: Postgres, Redis and NATS take connections only from our services' pods.
+A **NetworkPolicy** at the end of `infra.yaml`: Postgres, Redis and Kafka take connections only from our services' pods.
 
 ```yaml
-podSelector:                        # protects: pods labelled app=postgres, redis or nats
-  matchExpressions: [{ key: app, operator: In, values: [postgres, redis, nats] }]
+podSelector:                        # protects: pods labelled app=postgres, redis or kafka
+  matchExpressions: [{ key: app, operator: In, values: [postgres, redis, kafka] }]
 policyTypes: [Ingress]              # incoming connections only
 ingress:
   - from:
@@ -264,7 +264,7 @@ During a rollout, v1 and v2 share the database, the streams and each other, so e
 | --- | --- | --- |
 | migrations, which run while v1 serves | add a column, table, index | rename or drop a column, `NOT NULL` without a default |
 | gRPC | add a field | renumber, retype or reuse one; `buf breaking` catches these |
-| NATS events, which wait in the stream | add a field, tolerate missing ones | rename or remove one |
+| events, which wait in their topic | add a field, tolerate missing ones | rename or remove one |
 | the public API | add fields | remove or rename: add `/v2` instead |
 
 ### Revisions

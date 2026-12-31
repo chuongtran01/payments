@@ -12,7 +12,7 @@ Narrow any of them: `make test-integration PKGS=./internal/wallet TESTFLAGS='-ru
 
 ## Unit and integration tests
 
-A test that needs a real database, NATS or Redis starts with:
+A test that needs a real database, Kafka or Redis starts with:
 
 ```go
 if testing.Short() {
@@ -40,7 +40,8 @@ func TestMain(m *testing.M) {
 
 - `k.Postgres(service)` starts `postgres:17-alpine` with that service's
   migrations (`db/<service>/migrations/*.up.sql`, in order) already applied.
-  `k.NATS()` and `k.Redis()` start the others. Each returns a connection URL.
+  `k.Kafka()` and `k.Redis()` start the others: Kafka returns its brokers'
+  addresses, the rest a connection URL.
 - The containers live for the package's tests, and are removed after, pass or
   fail. If one fails to start, no test runs.
 - Packages run in parallel (`-p 4`), each on its own containers: nothing is
