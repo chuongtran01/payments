@@ -92,6 +92,13 @@ func TestEnsureTopic(t *testing.T) {
 			t.Fatalf("ensure: %v", err)
 		}
 	}
+	// A new topic reaches the broker's metadata a moment after it's created,
+	// like a config change: wait for it, as a consumer would.
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := kafkax.WaitForTopic(ctx, cl, topic.Name); err != nil {
+		t.Fatalf("wait for topic: %v", err)
+	}
 	details, err := kadm.NewClient(cl).ListTopics(t.Context(), topic.Name)
 	if err != nil {
 		t.Fatalf("list: %v", err)
