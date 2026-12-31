@@ -46,7 +46,7 @@ type DeadLetter = notificationdb.DeadLetter
 
 func (s *Store) DeadLetter(ctx context.Context, d notificationdb.InsertDeadLetterParams) error {
 	if err := s.q.InsertDeadLetter(ctx, d); err != nil {
-		return fmt.Errorf("dead letter %s %d: %w", d.Stream, d.Seq, err)
+		return fmt.Errorf("dead letter %s/%d/%d: %w", d.Topic, d.Partition, d.Offset, err)
 	}
 	return nil
 }
@@ -56,5 +56,5 @@ func (s *Store) DeadLetters(ctx context.Context) ([]DeadLetter, error) {
 }
 
 func (s *Store) Replayed(ctx context.Context, d DeadLetter) error {
-	return s.q.MarkReplayed(ctx, notificationdb.MarkReplayedParams{Stream: d.Stream, Seq: d.Seq})
+	return s.q.MarkReplayed(ctx, notificationdb.MarkReplayedParams{Topic: d.Topic, Partition: d.Partition, Offset: d.Offset})
 }

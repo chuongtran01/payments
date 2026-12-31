@@ -6,11 +6,14 @@ import (
 	"github.com/chuongtran01/payments/internal/platform/testkit"
 )
 
-var postgresURL, natsURL string
+var (
+	postgresURL string
+	brokers     []string
+)
 
 func TestMain(m *testing.M) {
 	testkit.Main(m, func(k *testkit.Kit) {
 		postgresURL = k.Postgres("notification")
-		natsURL = k.NATS()
+		brokers = k.Kafka()
 	})
 }

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -17,14 +18,13 @@ import (
 	"github.com/chuongtran01/payments/internal/platform/config"
 	"github.com/chuongtran01/payments/internal/platform/health"
 	"github.com/chuongtran01/payments/internal/platform/httpx"
+	"github.com/chuongtran01/payments/internal/platform/kafkax"
 	"github.com/chuongtran01/payments/internal/platform/logging"
 	"github.com/chuongtran01/payments/internal/platform/mtls"
-	"github.com/chuongtran01/payments/internal/platform/natsx"
 	"github.com/chuongtran01/payments/internal/platform/postgres"
 	"github.com/chuongtran01/payments/internal/platform/telemetry"
 	"github.com/chuongtran01/payments/internal/transfer/transferevents"
 	"github.com/chuongtran01/payments/internal/wallet/walletevents"
-	"github.com/nats-io/nats.go/jetstream"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
@@ -127,15 +127,13 @@ func main() {
 		return
 	}
 
-	nc, err := natsx.Connect(cfg.NATSURL, "notification", logger)
+	// One group on both topics. They're made by the services that publish to
+	// them, not by us. Wallet events the notifier has no email for are skipped.
+	topics := []string{transferevents.Topic, walletevents.Topic}
+	kafka, err := kafkax.NewClient(cfg.KafkaBrokers, "notification", logger,
+		notification.ConsumerOpts(notification.Group, topics...)...)
 	if err != nil {
-		logger.Error("connect to nats", "err", err)
-		os.Exit(1)
-	}
-	logger.Info("connected to nats", "url", nc.ConnectedUrl())
-	js, err := jetstream.New(nc)
-	if err != nil {
-		logger.Error("jetstream", "err", err)
+		logger.Error("kafka client", "err", err)
 		os.Exit(1)
 	}
 
@@ -143,7 +141,7 @@ func main() {
 		logger,
 		map[string]health.Check{
 			"postgres": pool.Ping,
-			"nats":     natsx.Connected(nc),
+			"kafka":    kafkax.Ping(kafka),
 		},
 	)
 
@@ -171,20 +169,19 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// One durable consumer on each stream we listen to. We don't create the
-	// streams: the services that publish to them do.
-	var consumers []jetstream.ConsumeContext
-	for stream, subject := range map[string]string{
-		transferevents.Stream: "transfer.events.>",
-		walletevents.Stream:   walletevents.Subject(walletevents.TransferCompleted),
-	} {
-		cc, err := notifier.Consume(ctx, js, stream, subject)
-		if err != nil {
-			logger.Error("consume", "err", err)
+	for _, topic := range topics {
+		if err := kafkax.WaitForTopic(ctx, kafka, topic); err != nil {
+			logger.Error("wait for topic", "topic", topic, "err", err)
 			os.Exit(1)
 		}
-		consumers = append(consumers, cc)
 	}
+	consumerCtx, stopConsumer := context.WithCancel(context.Background())
+	var consumer sync.WaitGroup
+	consumer.Go(func() {
+		if err := notifier.Consume(consumerCtx, kafka); err != nil {
+			logger.Error("consume", "err", err)
+		}
+	})
 
 	go func() {
 		logger.Info("notification service listening", "addr", srv.Addr)
@@ -208,17 +205,16 @@ func main() {
 	}
 	logger.Info("server stopped")
 
-	// Stop pulling, and finish the messages we already have. One that's cut
-	// short is delivered again, later: at least once.
-	for _, cc := range consumers {
-		cc.Drain()
-		<-cc.Closed()
-	}
-	logger.Info("consumers stopped")
+	// Stop reading, and commit what was handled. An event cut short is read
+	// again, later: at least once. Close then leaves the group, so the other
+	// replicas take its partitions at once.
+	stopConsumer()
+	consumer.Wait()
+	kafka.Close()
+	logger.Info("consumer stopped")
 
-	nc.Close()
 	pool.Close()
-	logger.Info("nats and database pool closed")
+	logger.Info("database pool closed")
 	// Last, the spans still waiting in the batch, from everything that stopped.
 	if err := stopTracing(shutdownCtx); err != nil {
 		logger.Error("flush traces", "err", err)

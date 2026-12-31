@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/chuongtran01/payments/internal/platform/config"
+	"github.com/chuongtran01/payments/internal/platform/kafkax"
 	"github.com/chuongtran01/payments/internal/platform/logging"
 )
 
@@ -18,7 +19,7 @@ type Config struct {
 	LogFormat       string
 	DatabaseURL     string
 	DBMaxConns      int
-	NATSURL         string
+	KafkaBrokers    []string
 	AuthURL         string
 	SMTPAddr        string
 	TLSDir          string
@@ -35,7 +36,7 @@ func loadConfig(env *config.Env) (Config, error) {
 		LogLevel:        config.Parse(env, "LOG_LEVEL", slog.LevelInfo, logging.ParseLevel),
 		DatabaseURL:     env.Required("NOTIFICATION_DATABASE_URL"),
 		DBMaxConns:      env.Int("NOTIFICATION_DB_MAX_CONNS", 10),
-		NATSURL:         env.String("NOTIFICATION_NATS_URL", "nats://localhost:4222"),
+		KafkaBrokers:    config.Parse(env, "NOTIFICATION_KAFKA_BROKERS", []string{"localhost:9092"}, kafkax.ParseBrokers),
 		AuthURL:         env.String("NOTIFICATION_AUTH_URL", "https://auth:9082"),
 		SMTPAddr:        env.String("NOTIFICATION_SMTP_ADDR", "localhost:1025"),
 		TLSDir:          env.String("NOTIFICATION_TLS_DIR", "/secrets/tls/notification"),

@@ -12,12 +12,13 @@ import (
 	"time"
 
 	"github.com/chuongtran01/payments/internal/notification"
+	"github.com/chuongtran01/payments/internal/notification/notificationdb"
 	"github.com/chuongtran01/payments/internal/platform/events"
+	"github.com/chuongtran01/payments/internal/platform/kafkax"
 	"github.com/chuongtran01/payments/internal/platform/postgres"
 	"github.com/chuongtran01/payments/internal/transfer/transferevents"
 	"github.com/google/uuid"
-	"github.com/nats-io/nats.go"
-	"github.com/nats-io/nats.go/jetstream"
+	"github.com/twmb/franz-go/pkg/kgo"
 )
 
 // fakeSender keeps what it sends. fail holds its first answers, before it
@@ -110,39 +111,49 @@ func TestNotifyOnce(t *testing.T) {
 	}
 }
 
-// consume makes a stream for this test alone, and starts n's consumer on it. It returns a function that publishes an event.
+// consume makes a topic and a group for this test alone, and starts n's
+// consumer on them. It returns a function that produces an event.
 func consume(t *testing.T, n *notification.Notifier) func(events.Event) {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("integration test")
 	}
-	nc, err := nats.Connect(natsURL)
+	logger := slog.New(slog.DiscardHandler)
+	producer, err := kafkax.NewClient(brokers, "test-producer", logger)
 	if err != nil {
-		t.Fatalf("connect: %v", err)
+		t.Fatalf("producer: %v", err)
 	}
-	t.Cleanup(nc.Close)
-	js, err := jetstream.New(nc)
+	t.Cleanup(producer.Close)
+	topic := "test.notification." + rand.Text()
+	if err := kafkax.EnsureTopic(t.Context(), producer, kafkax.Topic{Name: topic, Partitions: 1, Replicas: 1}); err != nil {
+		t.Fatalf("topic: %v", err)
+	}
+
+	// From the start of the topic: the group may join after the event is produced.
+	opts := append(notification.ConsumerOpts("test-"+rand.Text(), topic), kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()))
+	cl, err := kafkax.NewClient(brokers, "test-notification", logger, opts...)
 	if err != nil {
-		t.Fatalf("jetstream: %v", err)
+		t.Fatalf("consumer: %v", err)
 	}
-	name := "TEST_" + rand.Text()
-	cfg := jetstream.StreamConfig{Name: name, Subjects: []string{name}, Storage: jetstream.MemoryStorage}
-	if _, err := js.CreateStream(t.Context(), cfg); err != nil {
-		t.Fatalf("create stream: %v", err)
-	}
-	t.Cleanup(func() { js.DeleteStream(context.Background(), name) })
-	cc, err := n.Consume(t.Context(), js, name, name)
-	if err != nil {
-		t.Fatalf("consume: %v", err)
-	}
-	t.Cleanup(cc.Stop)
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		if err := n.Consume(ctx, cl); err != nil {
+			t.Errorf("consume: %v", err)
+		}
+	})
+	t.Cleanup(func() { cancel(); wg.Wait(); cl.Close() })
+
 	return func(evt events.Event) {
 		data, _ := json.Marshal(evt)
-		if _, err := js.Publish(t.Context(), name, data); err != nil {
-			t.Fatalf("publish: %v", err)
+		r := &kgo.Record{Topic: topic, Value: data}
+		r.Headers = []kgo.RecordHeader{{Key: "event-type", Value: []byte(evt.Type)}}
+		if err := producer.ProduceSync(t.Context(), r).FirstErr(); err != nil {
+			t.Fatalf("produce: %v", err)
 		}
 	}
 }
+
 func TestConsume(t *testing.T) {
 	t.Parallel()
 	down := errors.New("smtp: connection refused")
@@ -164,7 +175,7 @@ func TestConsume(t *testing.T) {
 			n, store := newNotifier(t, sender)
 			consume(t, n)(sent(t))
 			var dead []notification.DeadLetter
-			for range 500 {
+			for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 				var err error
 				if dead, err = store.DeadLetters(t.Context()); err != nil {
 					t.Fatalf("dead letters: %v", err)
@@ -172,7 +183,6 @@ func TestConsume(t *testing.T) {
 				if sender.count() > 0 || len(dead) > 0 {
 					break
 				}
-				time.Sleep(10 * time.Millisecond)
 			}
 			if tt.dead == 0 {
 				if sender.count() != 1 || len(dead) != 0 {
@@ -184,10 +194,33 @@ func TestConsume(t *testing.T) {
 				t.Fatalf("sent %d, dead letters %+v; want a dead letter after %d deliveries",
 					sender.count(), dead, tt.dead)
 			}
+			if d := dead[0]; d.EventType != transferevents.Completed || d.Offset != 0 {
+				t.Errorf("dead letter is %q at offset %d, want %q at 0", d.EventType, d.Offset, transferevents.Completed)
+			}
 			// The mail server is fixed: a replay sends it, once.
 			if r, err := n.Replay(t.Context()); r != 1 || err != nil || sender.count() != 1 {
 				t.Errorf("Replay = %d, %v, and %d sent; want 1, nil, and 1 sent", r, err, sender.count())
 			}
 		})
+	}
+}
+
+// Kafka numbers records per partition: two dead letters at the same offset of
+// different partitions are different events, and both are kept.
+func TestDeadLettersPerPartition(t *testing.T) {
+	t.Parallel()
+	_, store := newNotifier(t, &fakeSender{})
+	for partition := range int32(2) {
+		err := store.DeadLetter(t.Context(), notificationdb.InsertDeadLetterParams{
+			Topic: "transfer.events", Partition: partition, Offset: 7, EventType: transferevents.Completed,
+			Payload: []byte("{}"), Error: "550 no such mailbox", Deliveries: 1,
+		})
+		if err != nil {
+			t.Fatalf("dead letter in partition %d: %v", partition, err)
+		}
+	}
+	dead, err := store.DeadLetters(t.Context())
+	if err != nil || len(dead) != 2 {
+		t.Fatalf("dead letters = %d, %v; want 2", len(dead), err)
 	}
 }

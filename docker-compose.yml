@@ -244,7 +244,7 @@ services:
     environment: &notification-env
       <<: *env
       NOTIFICATION_DATABASE_URL: postgres://notification_app:notification_app@postgres:5432/notification?sslmode=disable
-      NOTIFICATION_NATS_URL: nats://nats:4222
+      NOTIFICATION_KAFKA_BROKERS: kafka:9092
       NOTIFICATION_AUTH_URL: https://auth:9082
       NOTIFICATION_SMTP_ADDR: mailpit:1025
       NOTIFICATION_TLS_DIR: /run/secrets/notification_tls
@@ -254,6 +254,7 @@ services:
       notification-migrate: { condition: service_completed_successfully }
       wallet: { condition: service_healthy }
       transfer: { condition: service_healthy }
+      kafka: { condition: service_healthy }
       mailpit: { condition: service_started }
 
   notification-migrate:

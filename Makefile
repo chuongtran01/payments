@@ -101,7 +101,7 @@ run-notification:
 # The messages the notification service gave up on, and why.
 dead-letters:
 	@docker compose exec -T postgres psql -U payments -d notification -c \
-		"SELECT stream, seq, deliveries, left(error, 70) AS error FROM dead_letters \
+		"SELECT topic, partition, \"offset\", deliveries, left(error, 70) AS error FROM dead_letters \
 		WHERE replayed_at IS NULL"
 
 # Once whatever broke them is fixed, send them again.

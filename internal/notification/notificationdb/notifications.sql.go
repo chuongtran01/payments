@@ -12,15 +12,16 @@ import (
 )
 
 const insertDeadLetter = `-- name: InsertDeadLetter :exec
-INSERT INTO dead_letters (stream, seq, subject, payload, error, deliveries)
-VALUES ($1, $2, $3, $4, $5, $6)
-ON CONFLICT (stream, seq) DO NOTHING
+INSERT INTO dead_letters (topic, partition, "offset", event_type, payload, error, deliveries)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (topic, partition, "offset") DO NOTHING
 `
 
 type InsertDeadLetterParams struct {
-	Stream     string
-	Seq        int64
-	Subject    string
+	Topic      string
+	Partition  int32
+	Offset     int64
+	EventType  string
 	Payload    []byte
 	Error      string
 	Deliveries int32
@@ -28,9 +29,10 @@ type InsertDeadLetterParams struct {
 
 func (q *Queries) InsertDeadLetter(ctx context.Context, arg InsertDeadLetterParams) error {
 	_, err := q.db.Exec(ctx, insertDeadLetter,
-		arg.Stream,
-		arg.Seq,
-		arg.Subject,
+		arg.Topic,
+		arg.Partition,
+		arg.Offset,
+		arg.EventType,
 		arg.Payload,
 		arg.Error,
 		arg.Deliveries,
@@ -65,7 +67,7 @@ func (q *Queries) InsertNotification(ctx context.Context, arg InsertNotification
 }
 
 const listDeadLetters = `-- name: ListDeadLetters :many
-SELECT stream, seq, subject, payload, error, deliveries, failed_at, replayed_at FROM dead_letters
+SELECT topic, "offset", event_type, payload, error, deliveries, failed_at, replayed_at, partition FROM dead_letters
 WHERE replayed_at IS NULL
 ORDER BY failed_at
 `
@@ -80,14 +82,15 @@ func (q *Queries) ListDeadLetters(ctx context.Context) ([]DeadLetter, error) {
 	for rows.Next() {
 		var i DeadLetter
 		if err := rows.Scan(
-			&i.Stream,
-			&i.Seq,
-			&i.Subject,
+			&i.Topic,
+			&i.Offset,
+			&i.EventType,
 			&i.Payload,
 			&i.Error,
 			&i.Deliveries,
 			&i.FailedAt,
 			&i.ReplayedAt,
+			&i.Partition,
 		); err != nil {
 			return nil, err
 		}
@@ -102,15 +105,16 @@ func (q *Queries) ListDeadLetters(ctx context.Context) ([]DeadLetter, error) {
 const markReplayed = `-- name: MarkReplayed :exec
 UPDATE dead_letters
 SET replayed_at = now()
-WHERE stream = $1 AND seq = $2
+WHERE topic = $1 AND partition = $2 AND "offset" = $3
 `
 
 type MarkReplayedParams struct {
-	Stream string
-	Seq    int64
+	Topic     string
+	Partition int32
+	Offset    int64
 }
 
 func (q *Queries) MarkReplayed(ctx context.Context, arg MarkReplayedParams) error {
-	_, err := q.db.Exec(ctx, markReplayed, arg.Stream, arg.Seq)
+	_, err := q.db.Exec(ctx, markReplayed, arg.Topic, arg.Partition, arg.Offset)
 	return err
 }

@@ -12,14 +12,15 @@ import (
 )
 
 type DeadLetter struct {
-	Stream     string
-	Seq        int64
-	Subject    string
+	Topic      string
+	Offset     int64
+	EventType  string
 	Payload    []byte
 	Error      string
 	Deliveries int32
 	FailedAt   time.Time
 	ReplayedAt pgtype.Timestamptz
+	Partition  int32
 }
 
 type Notification struct {
