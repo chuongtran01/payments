@@ -20,6 +20,7 @@ type Config struct {
 	DatabaseURL     string
 	DBMaxConns      int
 	KafkaBrokers    []string
+	KafkaReplicas   int
 	AuthURL         string
 	SMTPAddr        string
 	TLSDir          string
@@ -37,6 +38,7 @@ func loadConfig(env *config.Env) (Config, error) {
 		DatabaseURL:     env.Required("NOTIFICATION_DATABASE_URL"),
 		DBMaxConns:      env.Int("NOTIFICATION_DB_MAX_CONNS", 10),
 		KafkaBrokers:    config.Parse(env, "NOTIFICATION_KAFKA_BROKERS", []string{"localhost:9092"}, kafkax.ParseBrokers),
+		KafkaReplicas:   env.Int("NOTIFICATION_KAFKA_REPLICAS", 1),
 		AuthURL:         env.String("NOTIFICATION_AUTH_URL", "https://auth:9082"),
 		SMTPAddr:        env.String("NOTIFICATION_SMTP_ADDR", "localhost:1025"),
 		TLSDir:          env.String("NOTIFICATION_TLS_DIR", "/secrets/tls/notification"),
@@ -50,6 +52,9 @@ func loadConfig(env *config.Env) (Config, error) {
 
 	if c.DBMaxConns < 1 || c.DBMaxConns > 100 {
 		env.Invalid("NOTIFICATION_DB_MAX_CONNS", "must be between 1 and 100")
+	}
+	if c.KafkaReplicas < 1 || c.KafkaReplicas > 5 {
+		env.Invalid("NOTIFICATION_KAFKA_REPLICAS", "must be between 1 and 5")
 	}
 
 	return c, env.Err()

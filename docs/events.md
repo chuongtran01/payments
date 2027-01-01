@@ -88,9 +88,10 @@ A notification can still go out twice: sent, then the commit fails. For an email
 | Consumer group | Reads | Does |
 | --- | --- | --- |
 | `notification` | `transfer.events`, `wallet.events` | emails the user. Kafka can't filter by type, so it skips wallet events it sends no email for |
+| `notification-retry` | `notification.retry` | tries again the events notification failed, when they're due |
 | `webhook-fanout` | `transfer.events` | writes a delivery per endpoint, for its workers |
 
-A **consumer group** shares a topic's partitions between its members, one owner per partition, so the replicas of a service split the work. The brokers keep the group's **committed offset** in each partition: where to go on after a restart, or when a partition moves to another member. Both groups start at the end of a topic the first time, with the next event.
+A **consumer group** shares a topic's partitions between its members, one owner per partition, so the replicas of a service split the work. The brokers keep the group's **committed offset** in each partition: where to go on after a restart, or when a partition moves to another member. The groups start at the end of a topic the first time, with the next event, except the retry group: every record on its topic is an email still owed.
 
 Each consumer's loop (`internal/notification/consume.go`, `internal/webhook/fanout.go`):
 
@@ -104,13 +105,15 @@ An offset covers everything before it, so a consumer can't skip past a record it
 | Outcome | notification | webhook |
 | --- | --- | --- |
 | done | committed | committed |
-| can't be read | dead letter, committed | logged, committed |
-| failed, might work later | retried in place, backing off from 1 s to a minute | retried in place, every 5 s |
-| failed `MaxAttempts` (5) times | dead letter, committed | retried until it works |
+| can't be read, or failed for good | dead letter, committed | logged, committed |
+| failed, might work later | retried in place, about 1 s, then 2 s | retried in place, every 5 s |
+| failed `MaxAttempts` (3) times | on `notification.retry`, committed | retried until it works |
+| failed there, attempts left | back on `notification.retry`, due 30 s later | |
+| failed all 7 times | dead letter, committed | |
 
-The fan-out's only failure is its database, which fails every event alike, so it retries until the database is back. Notification's failures can be one email's, so it gives up after 5 attempts: a retry topic would let the rest of the partition go on meanwhile: see [notification-retry.md](notification-retry.md).
+The fan-out's only failure is its database, which fails every event alike, so it retries until the database is back. Notification's failures can be one email's, so after 3 tries an event moves to the retry topic, and the rest of its partition goes on: see [notification-retry.md](notification-retry.md).
 
-Dead letters go to notification's `dead_letters` table, keyed by topic, partition and offset (offsets count per partition), and `notification_dead_letters_total` counts them: it should stay at zero. `make dead-letters` lists them, and `make replay-dead-letters` tries them again.
+Dead letters go to notification's `dead_letters` table, keyed by topic, partition and offset (offsets count per partition; after retries, the retry record's, and the error names where the event first was), and `notification_dead_letters_total` counts them: it should stay at zero. `make dead-letters` lists them, and `make replay-dead-letters` tries them again.
 
 ## Watching it
 

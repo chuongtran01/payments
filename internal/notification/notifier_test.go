@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -22,16 +24,20 @@ import (
 )
 
 // fakeSender keeps what it sends. fail holds its first answers, before it
-// starts working.
+// starts working. first is when it was first asked to send.
 type fakeSender struct {
-	mu   sync.Mutex
-	sent []notification.Message
-	fail []error
+	mu    sync.Mutex
+	sent  []notification.Message
+	fail  []error
+	first time.Time
 }
 
 func (s *fakeSender) Send(_ context.Context, m notification.Message) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.first.IsZero() {
+		s.first = time.Now()
+	}
 	if len(s.fail) > 0 {
 		err := s.fail[0]
 		s.fail = s.fail[1:]
@@ -111,23 +117,38 @@ func TestNotifyOnce(t *testing.T) {
 	}
 }
 
-// consume makes a topic and a group for this test alone, and starts n's
-// consumer on them. It returns a function that produces an event.
+// newProducer is a Kafka client for a test to make topics and produce with.
+func newProducer(t *testing.T) *kgo.Client {
+	t.Helper()
+	producer, err := kafkax.NewClient(brokers, "test-producer", slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("producer: %v", err)
+	}
+	t.Cleanup(producer.Close)
+	return producer
+}
+
+// newTopic makes a topic of one partition, for this test alone.
+func newTopic(t *testing.T, cl *kgo.Client, prefix string) string {
+	t.Helper()
+	topic := prefix + rand.Text()
+	if err := kafkax.EnsureTopic(t.Context(), cl, kafkax.Topic{Name: topic, Partitions: 1, Replicas: 1}); err != nil {
+		t.Fatalf("topic: %v", err)
+	}
+	return topic
+}
+
+// consume makes a topic, a retry topic and a group for this test alone, and
+// starts n's consumer on them. It returns a function that produces an event.
 func consume(t *testing.T, n *notification.Notifier) func(events.Event) {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("integration test")
 	}
 	logger := slog.New(slog.DiscardHandler)
-	producer, err := kafkax.NewClient(brokers, "test-producer", logger)
-	if err != nil {
-		t.Fatalf("producer: %v", err)
-	}
-	t.Cleanup(producer.Close)
-	topic := "test.notification." + rand.Text()
-	if err := kafkax.EnsureTopic(t.Context(), producer, kafkax.Topic{Name: topic, Partitions: 1, Replicas: 1}); err != nil {
-		t.Fatalf("topic: %v", err)
-	}
+	producer := newProducer(t)
+	topic := newTopic(t, producer, "test.notification.")
+	n.RetryTopic = newTopic(t, producer, "test.notification.retry.")
 
 	// From the start of the topic: the group may join after the event is produced.
 	opts := append(notification.ConsumerOpts("test-"+rand.Text(), topic), kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()))
@@ -159,21 +180,35 @@ func TestConsume(t *testing.T) {
 	down := errors.New("smtp: connection refused")
 	noSuchMailbox := notification.Permanent(errors.New("550 no such mailbox"))
 	tests := []struct {
-		name string
-		fail []error
-		dead int // after how many deliveries it's a dead letter: 0 for never
+		name  string
+		fail  []error
+		dead  int  // after how many deliveries it's a dead letter: 0 for never
+		retry bool // whether it goes to the retry topic
 	}{
-		{"sends", nil, 0},
-		{"retries until it works", []error{down, down, down}, 0},
-		{"dead letter at once when permanent", []error{noSuchMailbox}, 1},
-		{"dead letter after five deliveries", []error{down, down, down, down, down}, 5},
+		{"sends", nil, 0, false},
+		{"retries in place until it works", []error{down, down}, 0, false},
+		{"dead letter at once when permanent", []error{noSuchMailbox}, 1, false},
+		{"retry topic after three deliveries", []error{down, down, down}, 0, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			sender := &fakeSender{fail: tt.fail}
 			n, store := newNotifier(t, sender)
-			consume(t, n)(sent(t))
+			produce := consume(t, n)
+			evt := sent(t)
+			produced := time.Now()
+			produce(evt)
+
+			if tt.retry {
+				r := firstRecord(t, n.RetryTopic)
+				checkRetryRecord(t, r, evt, n.MaxAttempts, produced.Add(n.RetryDelay))
+				if dead, err := store.DeadLetters(t.Context()); sender.count() != 0 || len(dead) != 0 || err != nil {
+					t.Errorf("sent %d, %d dead letters, %v; want neither, for now", sender.count(), len(dead), err)
+				}
+				return
+			}
+
 			var dead []notification.DeadLetter
 			for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 				var err error
@@ -202,6 +237,55 @@ func TestConsume(t *testing.T) {
 				t.Errorf("Replay = %d, %v, and %d sent; want 1, nil, and 1 sent", r, err, sender.count())
 			}
 		})
+	}
+}
+
+// firstRecord waits for the first record on topic, and returns it.
+func firstRecord(t *testing.T, topic string) *kgo.Record {
+	t.Helper()
+	cl, err := kafkax.NewClient(brokers, "test-reader", slog.New(slog.DiscardHandler),
+		kgo.ConsumeTopics(topic), kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()))
+	if err != nil {
+		t.Fatalf("reader: %v", err)
+	}
+	defer cl.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	for {
+		fetches := cl.PollFetches(ctx)
+		if ctx.Err() != nil {
+			t.Fatalf("nothing on %s", topic)
+		}
+		if records := fetches.Records(); len(records) > 0 {
+			return records[0]
+		}
+	}
+}
+
+// checkRetryRecord checks r is evt, as the retry topic takes it: after failed
+// tries, from offset 0 of a test topic, due no sooner than due.
+func checkRetryRecord(t *testing.T, r *kgo.Record, evt events.Event, failed int, due time.Time) {
+	t.Helper()
+	var got events.Event
+	if err := json.Unmarshal(r.Value, &got); err != nil || got.ID != evt.ID {
+		t.Errorf("retry record is event %s (%v), want %s", got.ID, err, evt.ID)
+	}
+	h := kafkax.HeaderCarrier{Headers: &r.Headers}
+	if got := h.Get("event-type"); got != evt.Type {
+		t.Errorf("event-type = %q, want %q", got, evt.Type)
+	}
+	if got := h.Get("attempt"); got != strconv.Itoa(failed) {
+		t.Errorf("attempt = %q, want %d", got, failed)
+	}
+	if o := h.Get("origin"); !strings.HasPrefix(o, "test.notification.") || !strings.HasSuffix(o, "/0/0") {
+		t.Errorf("origin = %q, want the test topic's partition 0, offset 0", o)
+	}
+	if h.Get("error") == "" {
+		t.Error("error header is empty, want why it failed")
+	}
+	at, err := time.Parse(time.RFC3339Nano, h.Get("due-at"))
+	if err != nil || at.Before(due) || at.After(due.Add(30*time.Second)) {
+		t.Errorf("due-at = %q (%v), want soon after %v", h.Get("due-at"), err, due)
 	}
 }
 

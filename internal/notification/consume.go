@@ -12,6 +12,8 @@ import (
 	"github.com/chuongtran01/payments/internal/platform/kafkax"
 	"github.com/chuongtran01/payments/internal/platform/logging"
 	"github.com/chuongtran01/payments/internal/platform/telemetry"
+	"github.com/chuongtran01/payments/internal/transfer/transferevents"
+	"github.com/chuongtran01/payments/internal/wallet/walletevents"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 	"github.com/twmb/franz-go/pkg/kgo"
@@ -35,6 +37,10 @@ const handleTimeout = 15 * time.Second
 // and split the topics' partitions between them.
 const Group = "notification"
 
+// Topics are what Group reads. They're made by the services that publish to
+// them, not by us. Wallet events we have no email for are skipped.
+var Topics = []string{transferevents.Topic, walletevents.Topic}
+
 // ConsumerOpts are the client options Consume needs, to read topics as group.
 // A new group starts at the end, with the next event.
 func ConsumerOpts(group string, topics ...string) []kgo.Opt {
@@ -57,12 +63,13 @@ type position struct {
 // Consume reads events with cl, made with ConsumerOpts, until ctx ends. It
 // skips event types it sends no email for.
 //
-// An event that fails is tried again, after a growing wait, and its partition
-// waits meanwhile: the batch stops there, commits what was handled, and
-// rewinds each partition to its first event not handled. After MaxAttempts,
-// or at once if the error is permanent, it's kept as a dead letter and
-// committed. If even the dead letter can't be kept, the database is down: it's
-// tried again, as long as it takes.
+// An event that fails is tried again in place, after a growing wait, and its
+// partition waits meanwhile: the batch stops there, commits what was handled,
+// and rewinds each partition to its first event not handled. After
+// MaxAttempts, it goes to the retry topic, for ConsumeRetries, and the
+// partition goes on; if the error is permanent, it's kept as a dead letter at
+// once. Either way it's committed once that's done. If even that fails, Kafka
+// or the database is down: it's tried again, as long as it takes.
 func (n *Notifier) Consume(ctx context.Context, cl *kgo.Client) error {
 	defer cl.AllowRebalance() // or Close waits forever to leave the group
 
@@ -91,11 +98,14 @@ func (n *Notifier) Consume(ctx context.Context, cl *kgo.Client) error {
 						attempt = attempts + 1
 					}
 					err := n.handle(r, attempt)
-					if _, permanent := errors.AsType[*PermanentError](err); permanent || err != nil && attempt >= n.MaxAttempts {
+					if _, permanent := errors.AsType[*PermanentError](err); permanent {
 						err = n.deadLetter(ctx, r, attempt, err)
+					} else if err != nil && attempt >= n.MaxAttempts {
+						err = n.sendToRetry(ctx, cl, r, attempt, err)
 					}
 					if err == nil {
-						// Sent, or kept as a dead letter: done with it either way.
+						// Sent, on the retry topic, or kept as a dead letter:
+						// done with it here either way.
 						handled = append(handled, r)
 						continue
 					}

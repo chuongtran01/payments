@@ -23,8 +23,6 @@ import (
 	"github.com/chuongtran01/payments/internal/platform/mtls"
 	"github.com/chuongtran01/payments/internal/platform/postgres"
 	"github.com/chuongtran01/payments/internal/platform/telemetry"
-	"github.com/chuongtran01/payments/internal/transfer/transferevents"
-	"github.com/chuongtran01/payments/internal/wallet/walletevents"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
@@ -127,13 +125,22 @@ func main() {
 		return
 	}
 
-	// One group on both topics. They're made by the services that publish to
-	// them, not by us. Wallet events the notifier has no email for are skipped.
-	topics := []string{transferevents.Topic, walletevents.Topic}
+	// One group on both event topics, made by the services that publish to
+	// them. The retry topic is ours: we make it.
 	kafka, err := kafkax.NewClient(cfg.KafkaBrokers, "notification", logger,
-		notification.ConsumerOpts(notification.Group, topics...)...)
+		notification.ConsumerOpts(notification.Group, notification.Topics...)...)
 	if err != nil {
 		logger.Error("kafka client", "err", err)
+		os.Exit(1)
+	}
+	if err := kafkax.EnsureTopic(context.Background(), kafka, notification.RetryTopicConfig(int16(cfg.KafkaReplicas))); err != nil {
+		logger.Error("kafka topic", "err", err)
+		os.Exit(1)
+	}
+	// The retry topic's group needs a client of its own.
+	retryKafka, err := kafkax.NewClient(cfg.KafkaBrokers, "notification-retry", logger, notification.RetryConsumerOpts(notification.RetryGroup, notification.RetryTopic)...)
+	if err != nil {
+		logger.Error("kafka retry client", "err", err)
 		os.Exit(1)
 	}
 
@@ -169,7 +176,10 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	for _, topic := range topics {
+	// Wait for the topics other services make: they may start after us. Not
+	// the retry topic: we made it at startup, and the retry group reads it from
+	// the start, so even noticing it a moment late loses nothing.
+	for _, topic := range notification.Topics {
 		if err := kafkax.WaitForTopic(ctx, kafka, topic); err != nil {
 			logger.Error("wait for topic", "topic", topic, "err", err)
 			os.Exit(1)
@@ -180,6 +190,11 @@ func main() {
 	consumer.Go(func() {
 		if err := notifier.Consume(consumerCtx, kafka); err != nil {
 			logger.Error("consume", "err", err)
+		}
+	})
+	consumer.Go(func() {
+		if err := notifier.ConsumeRetries(consumerCtx, retryKafka); err != nil {
+			logger.Error("consume retries", "err", err)
 		}
 	})
 
@@ -211,7 +226,8 @@ func main() {
 	stopConsumer()
 	consumer.Wait()
 	kafka.Close()
-	logger.Info("consumer stopped")
+	retryKafka.Close()
+	logger.Info("consumers stopped")
 
 	pool.Close()
 	logger.Info("database pool closed")

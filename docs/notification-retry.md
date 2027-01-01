@@ -1,10 +1,10 @@
 # Notification retry topic
 
-A plan, not built yet. Today a failing notification is retried in place; this moves its later tries to a topic of their own, so the rest of its partition goes on.
+A failing notification is tried 3 times in place, then moves to a topic of its own for its later tries, so the rest of its partition goes on.
 
 ## The problem
 
-The notification consumer reads a partition in order, and commits one offset that covers everything before it. So an event it's still retrying holds up its partition: up to 5 attempts, about 8 to 15 seconds with the default backoff, during which nobody behind it gets an email.
+The notification consumer reads a partition in order, and commits one offset that covers everything before it. So an event it's still retrying holds up its partition. Before the retry topic, that was up to 5 attempts, about 8 to 15 seconds with the default backoff, during which nobody behind it got an email.
 
 That's fine when the failure is shared, the mail server or the database down: nothing behind it would work either. It isn't when the failure is one event's: one user the auth service can't find for a moment, one recipient's server answering "try again later", one event `compose` trips over. Then one event holds up everyone else's, and a run of them, for minutes.
 
@@ -14,7 +14,7 @@ That's fine when the failure is shared, the mail server or the database down: no
 flowchart LR
     main[transfer.events<br/>wallet.events] --> c[main consumer]
     c -- ok --> commit[commit]
-    c -- "fails, after 2 quick tries" --> retry[(notification.retry)]
+    c -- "fails 3 tries in place" --> retry[(notification.retry)]
     retry --> r[retry consumer<br/>waits until due]
     r -- ok --> commit
     r -- "fails, attempts left" --> retry
@@ -26,7 +26,7 @@ flowchart LR
 
 1. Handles the event. A failure that isn't permanent is retried in place twice, quickly (1 s, then 2 s), for brief blips like a database failover.
 2. If it still fails, it produces a copy to `notification.retry`, then commits the original and goes on. The partition is no longer held up.
-3. A permanent error goes straight to the dead letters, as today.
+3. A permanent error goes straight to the dead letters.
 
 **The retry consumer** (group `notification-retry`, in the same service):
 
@@ -64,11 +64,11 @@ One topic can't have growing delays: a record due in an hour would hold up one d
 
 **Chosen: one topic, 30 s, 4 more attempts** after the main consumer's 3. Longer outages end as dead letters, and replay handles them.
 
-## What changes
+## Where it is
 
-- **The topic**: `notification.retry`, 3 partitions, 7 days' retention, created by the notification service at start-up. It's the service's own, so it makes it.
-- **`internal/notification/consume.go`**: the main loop produces to the retry topic after its quick tries. A second loop, the retry consumer, on its own client and group.
+- **The topic**: `notification.retry`, 3 partitions, 7 days' retention, created by the notification service at start-up (`RetryTopicConfig`, in `internal/notification/retry.go`). It's the service's own, so it makes it.
+- **The main consumer**: `Consume`, in `consume.go`. After `MaxAttempts` (3) tries in place, `sendToRetry` puts the event on the retry topic.
+- **The retry consumer**: `ConsumeRetries`, in `retry.go`, on a client and group of its own. The `Notifier`'s `RetryTopic`, `RetryDelay` (30 s) and `RetryAttempts` (4) set it up. If even sending an event back, or keeping its dead letter, fails, its partition waits 5 seconds and tries again.
 - **Dead letters**: from the retry topic, so their topic, partition and offset are the retry record's. The `origin` header says where the event first was, and goes in the dead letter's error.
-- **`cmd/chaos`**: the `notification-retry` group joins the backlog check, so a game day waits for retries to finish.
-- **Tests**: a failing event doesn't hold up the next one in its partition; it's tried again after the delay; after the last attempt it's a dead letter; and a crash between producing and committing sends one email, not two.
-- **Docs**: `docs/events.md`'s retry table.
+- **`cmd/chaos`**: the `notification-retry` group is in the backlog check, so a game day waits for retries to finish.
+- **Tests** (`notifier_test.go`, `retry_test.go`): a failing event goes to the retry topic with its headers; it doesn't hold up the next one in its partition; it's tried no sooner than it's due, and again until it works; after the last attempt, or a permanent error, it's a dead letter naming its origin. A crash between producing and committing isn't tested as such: it handles the event twice, and `TestNotifyOnce` shows the second time sends nothing.

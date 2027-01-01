@@ -1,6 +1,6 @@
 # Replace NATS JetStream with Kafka
 
-**Done** (2026-12-31): every service publishes to and reads from Kafka, and NATS is gone, from the code, the dependencies, Compose, kind and the docs. What follows is the plan as it was carried out, with notes on each step. Still open: a retry topic for notification ([notification-retry.md](notification-retry.md)), and a migration that drops the outbox's unused `subject` column.
+**Done** (2026-12-31): every service publishes to and reads from Kafka, and NATS is gone, from the code, the dependencies, Compose, kind and the docs. What follows is the plan as it was carried out, with notes on each step. Since then, notification's retry topic is built too ([notification-retry.md](notification-retry.md)). Still open: a migration that drops the outbox's unused `subject` column.
 
 ## Summary
 

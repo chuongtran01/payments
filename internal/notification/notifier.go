@@ -12,22 +12,33 @@ import (
 )
 
 type Notifier struct {
-	store       *Store
-	users       Users
-	sender      Sender
-	logger      *slog.Logger
+	store  *Store
+	users  Users
+	sender Sender
+	logger *slog.Logger
+	// MaxAttempts is how many times Consume tries an event in place, Backoff
+	// apart and growing, before it goes to the retry topic.
 	MaxAttempts int
 	Backoff     time.Duration
+	// RetryTopic is where an event goes to be tried again later, RetryDelay
+	// after each failure there, RetryAttempts more times before it's a dead
+	// letter.
+	RetryTopic    string
+	RetryDelay    time.Duration
+	RetryAttempts int
 }
 
 func NewNotifier(store *Store, users Users, sender Sender, logger *slog.Logger) *Notifier {
 	return &Notifier{
-		store:       store,
-		users:       users,
-		sender:      sender,
-		logger:      logger,
-		MaxAttempts: 5,
-		Backoff:     time.Second,
+		store:         store,
+		users:         users,
+		sender:        sender,
+		logger:        logger,
+		MaxAttempts:   3,
+		Backoff:       time.Second,
+		RetryTopic:    RetryTopic,
+		RetryDelay:    30 * time.Second,
+		RetryAttempts: 4,
 	}
 }
 

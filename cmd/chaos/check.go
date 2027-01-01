@@ -16,16 +16,17 @@ import (
 )
 
 // groups are the services' consumer groups, and the topics each reads: every
-// event on them must be handled before the system has settled.
+// event on them must be handled before the system has settled, retries too.
 var groups = map[string][]string{
-	notification.Group: {transferevents.Topic, walletevents.Topic},
-	webhook.Group:      {transferevents.Topic},
+	notification.Group:      notification.Topics,
+	notification.RetryGroup: {notification.RetryTopic},
+	webhook.Group:           {transferevents.Topic},
 }
 
 // endOffsets is the end of each partition of the services' topics: the offset
 // the next event there will get.
 func endOffsets(ctx context.Context, adm *kadm.Client) (kadm.ListedOffsets, error) {
-	ends, err := adm.ListEndOffsets(ctx, transferevents.Topic, walletevents.Topic)
+	ends, err := adm.ListEndOffsets(ctx, transferevents.Topic, walletevents.Topic, notification.RetryTopic)
 	if err == nil {
 		err = ends.Error()
 	}
